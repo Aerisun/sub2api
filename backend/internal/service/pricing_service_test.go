@@ -837,6 +837,47 @@ func TestGetModelPricing_ImageModelDoesNotFallbackToTextModel(t *testing.T) {
 	require.Same(t, imagePricing, got)
 }
 
+func TestPricingCatalogUsesOpenAIModalModelRates(t *testing.T) {
+	prices := &PricingService{}
+	data, _, err := prices.buildPricingData([]byte(`{
+		"gpt-realtime-2":{"input_cost_per_token":0.000004,"output_cost_per_token":0.000016},
+		"gpt-image-2":{"input_cost_per_token":0.000005,"output_cost_per_token":0.000010}
+	}`))
+	require.NoError(t, err)
+	prices.pricingData = data
+	billing := NewBillingService(&config.Config{}, prices)
+
+	for _, tc := range []struct {
+		model                 string
+		input, output, cached float64
+	}{
+		{"gpt-realtime-2.1", 4e-6, 24e-6, .4e-6},
+		{"gpt-realtime-2.1-mini", .6e-6, 2.4e-6, .06e-6},
+		{"gpt-realtime-2", 4e-6, 24e-6, .4e-6},
+		{"gpt-realtime-1.5", 4e-6, 16e-6, .4e-6},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			pricing, err := billing.GetModelPricing(tc.model)
+			require.NoError(t, err)
+			require.InDelta(t, tc.input, pricing.InputPricePerToken, 1e-12)
+			require.InDelta(t, tc.output, pricing.OutputPricePerToken, 1e-12)
+			require.InDelta(t, tc.cached, pricing.CacheReadPricePerToken, 1e-12)
+		})
+	}
+	for _, model := range []string{"gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst"} {
+		t.Run(model, func(t *testing.T) {
+			pricing, err := billing.GetModelPricing(model)
+			require.NoError(t, err)
+			require.Equal(t, 5e-6, pricing.InputPricePerToken)
+			require.Equal(t, 1.25e-6, pricing.CacheReadPricePerToken)
+			require.Equal(t, 8e-6, pricing.ImageInputPricePerToken)
+			require.Equal(t, 2e-6, pricing.ImageCacheReadPricePerToken)
+			require.Equal(t, 30e-6, pricing.ImageOutputPricePerToken)
+			require.Zero(t, pricing.OutputPricePerToken)
+		})
+	}
+}
+
 func TestParsePricingData_PreservesPriorityAndServiceTierFields(t *testing.T) {
 	raw := map[string]any{
 		"gpt-5.4": map[string]any{

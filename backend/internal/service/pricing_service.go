@@ -38,9 +38,9 @@ var (
 	// cache_creation_input_token_cost_above_1hr_above_200k_tokens 等）。
 	// 组 1 为基础价字段名主干，组 2 为 1h 缓存时长段（可为空），组 3 为服务档后缀（可为空）。
 	cacheTierPricePattern = regexp.MustCompile(`^(cache_(?:creation|read)_input_token_cost)(_above_1hr)?_above_\d+k_tokens((?:_[a-z]+)?)$`)
-	// Official GPT Image 2.5 token rates (2026-09-08):
-	// https://developers.openai.com/api/docs/pricing#image-generation-models
-	openAIGPTImage25FallbackPricing = &LiteLLMModelPricing{
+	// GPT Image 2 and 2.5 use the same Standard token rates.
+	// https://developers.openai.com/api/docs/guides/image-generation#calculating-costs
+	openAIGPTImage2TokenPricing = &LiteLLMModelPricing{
 		InputCostPerToken:       5e-06,
 		CacheReadInputTokenCost: 1.25e-06,
 		InputCostPerImageToken:  8e-06, CacheReadInputImageTokenCost: 2e-06,
@@ -664,6 +664,38 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 	var rawData map[string]json.RawMessage
 	if err := json.Unmarshal(body, &rawData); err != nil {
 		return nil, fmt.Errorf("parse raw JSON: %w", err)
+	}
+	if rawData == nil {
+		rawData = make(map[string]json.RawMessage)
+	}
+	// Keep the catalog in step with the official rates used by Realtime billing.
+	// Apply explicit local overrides below, as with any other catalog entry.
+	for model, tariff := range realtimeTariffs {
+		entry, err := json.Marshal(LiteLLMModelPricing{
+			InputCostPerToken:            tariff.textIn / 1e6,
+			OutputCostPerToken:           tariff.textOut / 1e6,
+			CacheReadInputTokenCost:      tariff.textCached / 1e6,
+			InputCostPerImageToken:       tariff.imageIn / 1e6,
+			CacheReadInputImageTokenCost: tariff.imageCached / 1e6,
+			LiteLLMProvider:              "openai",
+			Mode:                         "chat",
+			SupportsPromptCaching:        true,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("encode Realtime pricing for %s: %w", model, err)
+		}
+		rawData[model] = entry
+	}
+	imagePricing, err := json.Marshal(openAIGPTImage2TokenPricing)
+	if err != nil {
+		return nil, fmt.Errorf("encode GPT Image pricing: %w", err)
+	}
+	for _, model := range []string{
+		"gpt-image-2", "gpt-image-2-2026-04-21",
+		"gpt-image-2.5-flare", "gpt-image-2.5-flare-2026-09-08",
+		"gpt-image-2.5-sunburst", "gpt-image-2.5-sunburst-2026-09-08",
+	} {
+		rawData[model] = imagePricing
 	}
 	rawData = s.applyPricingOverrides(rawData)
 
@@ -1639,7 +1671,7 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 	// using the older image model's rates when its entry is absent.
 	for _, imageModel := range []string{"gpt-image-2.5-flare", "gpt-image-2.5-sunburst"} {
 		if model == imageModel || model == imageModel+"-2026-09-08" {
-			return openAIGPTImage25FallbackPricing
+			return openAIGPTImage2TokenPricing
 		}
 	}
 	if isOpenAIImageGenerationModel(model) {
