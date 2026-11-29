@@ -101,3 +101,8 @@ describe('MonitorCard quota snapshot visibility', () => {
     expect(wrapper.text()).not.toContain('monitorCommon.checkMode.quota')
   })
 })
+
+it('hides the unified group badge and shows other group badges', () => {
+  expect(mountCard(makeItem({ group_name: '大一统' })).text()).not.toContain('大一统')
+  expect(mountCard(makeItem({ group_name: '专用渠道' })).text()).toContain('专用渠道')
+})
