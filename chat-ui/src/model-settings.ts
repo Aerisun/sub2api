@@ -47,6 +47,11 @@ export function modelProfile(model: string = ""): ModelProfile {
       alwaysThinking,
     };
   }
+  if (name === "glm-5.3-flash")
+    return {
+      brand: "GLM", mark: "G", color: "glm", family: "unknown",
+      efforts: [], alwaysThinking: false,
+    };
   if (name === "gemini-3.8-flash")
     return {
       brand: "Gemini", mark: "G", color: "gemini", family: "gemini",

@@ -124,8 +124,18 @@ test('legacy defaults resolve to the exact tier displayed and sent', () => {
 });
 
 test("retired GLM models expose no controls", () => {
- for (const model of ["glm-5.2", "glm-5.3", "glm-5.3-flash"]) {
+ for (const model of ["glm-5.2", "glm-5.3"]) {
   assert.deepEqual(modelProfile(model).efforts, []);
   assert.deepEqual(reasoningParams(model, "high"), {});
  }
+});
+
+test("GLM 5.3 Flash uses the GLM brand without adding reasoning controls", () => {
+  for (const model of ["glm-5.3-flash", "z-ai/glm-5.3-flash"]) {
+    const profile = modelProfile(model);
+    assert.equal(profile.brand, "GLM");
+    assert.equal(profile.color, "glm");
+    assert.deepEqual(profile.efforts, []);
+    assert.deepEqual(reasoningParams(model, "high"), {});
+  }
 });
