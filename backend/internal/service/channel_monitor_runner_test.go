@@ -99,6 +99,26 @@ func TestSchedule_AddsTaskAndFiresOnce(t *testing.T) {
 	r.Stop()
 }
 
+func TestScheduleThreeHourMonitorUsesLastCheckOrCreation(t *testing.T) {
+	now := time.Now()
+	lastChecked := now.Add(-time.Hour)
+	r := newRunnerForTest(&stubMonitorSvc{})
+	r.Start()
+	t.Cleanup(r.Stop)
+
+	first := &ChannelMonitor{ID: 1, Enabled: true, IntervalSeconds: 10800, CreatedAt: now}
+	r.Schedule(first)
+	if got, want := runnerTaskPtr(r, 1).firstRun, now.Add(3*time.Hour); !got.Equal(want) {
+		t.Fatalf("first probe = %v, want %v", got, want)
+	}
+
+	restored := &ChannelMonitor{ID: 2, Enabled: true, IntervalSeconds: 10800, CreatedAt: now.Add(-24 * time.Hour), LastCheckedAt: &lastChecked}
+	r.Schedule(restored)
+	if got, want := runnerTaskPtr(r, 2).firstRun, lastChecked.Add(3*time.Hour); !got.Equal(want) {
+		t.Fatalf("restored probe = %v, want %v", got, want)
+	}
+}
+
 // TestSchedule_ReplaceCancelsOldTask 验证对同一 id 二次 Schedule 会替换旧 task 实例。
 // （旧 goroutine 通过 ctx 取消退出；这里以 task 指针不同 + Stop 不超时作为证据。）
 func TestSchedule_ReplaceCancelsOldTask(t *testing.T) {

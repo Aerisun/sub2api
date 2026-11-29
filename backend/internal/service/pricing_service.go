@@ -697,6 +697,45 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 	} {
 		rawData[model] = imagePricing
 	}
+	// Anthropic standard rates, including the Haiku 5.5 whole-request threshold.
+	// https://platform.claude.com/docs/en/about-claude/pricing
+	for model, rate := range map[string]LiteLLMModelPricing{
+		"claude-haiku-5-5": {
+			InputCostPerToken: 0.10e-6, OutputCostPerToken: 0.50e-6,
+			CacheCreationInputTokenCost: 0.125e-6, CacheCreationInputTokenCostAbove1hr: 0.20e-6,
+			CacheReadInputTokenCost: 0.01e-6, LongContextInputTokenThreshold: 100_000,
+			LongContextInputCostMultiplier: 5, LongContextOutputCostMultiplier: 5,
+		},
+		"claude-sonnet-4-6": {
+			InputCostPerToken: 3e-6, OutputCostPerToken: 15e-6,
+			CacheCreationInputTokenCost: 3.75e-6, CacheCreationInputTokenCostAbove1hr: 6e-6,
+			CacheReadInputTokenCost: 0.30e-6,
+		},
+		"claude-sonnet-5-5": {
+			InputCostPerToken: 2e-6, OutputCostPerToken: 10e-6,
+			CacheCreationInputTokenCost: 2.50e-6, CacheCreationInputTokenCostAbove1hr: 4e-6,
+			CacheReadInputTokenCost: 0.10e-6,
+		},
+		"claude-opus-5-5": {
+			InputCostPerToken: 4e-6, OutputCostPerToken: 20e-6,
+			CacheCreationInputTokenCost: 5e-6, CacheCreationInputTokenCostAbove1hr: 8e-6,
+			CacheReadInputTokenCost: 0.20e-6,
+		},
+		"claude-fable-5-2": {
+			InputCostPerToken: 8e-6, OutputCostPerToken: 40e-6,
+			CacheCreationInputTokenCost: 10e-6, CacheCreationInputTokenCostAbove1hr: 16e-6,
+			CacheReadInputTokenCost: 0.20e-6,
+		},
+	} {
+		rate.LiteLLMProvider = "anthropic"
+		rate.Mode = "chat"
+		rate.SupportsPromptCaching = true
+		entry, err := json.Marshal(rate)
+		if err != nil {
+			return nil, fmt.Errorf("encode Claude pricing for %s: %w", model, err)
+		}
+		rawData[model] = entry
+	}
 	rawData = s.applyPricingOverrides(rawData)
 
 	result := make(map[string]*LiteLLMModelPricing)

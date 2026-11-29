@@ -42,8 +42,8 @@ type PlazaToolModel struct {
 // PlazaGroup 模型广场中以分组为顶层的条目。
 //
 // 与 AvailableGroupRef 相比多了 Description 与 Models；Models 来自该分组关联渠道的
-// 支持模型（普通分组按分组平台隔离，Composite 分组展开关联渠道已配置的
-// 具体平台），与「可用渠道」页口径一致。
+// 支持模型（普通分组按分组平台隔离，Composite 分组展开具体平台）和分组白名单内
+// 单独定价的模型。
 type PlazaGroup struct {
 	ID                 int64
 	Name               string
@@ -67,7 +67,7 @@ type PlazaGroup struct {
 
 // ModelPlazaService 聚合模型广场数据。
 //
-// 模型枚举来自渠道配置；token 模型的展示单价与阶梯由 BillingService 的阶梯表
+// 模型枚举来自渠道与明确配置了白名单的分组；token 模型的展示单价与阶梯由 BillingService 的阶梯表
 // 查询给出（与扣费走同一条解析链与计费函数），图片/按次模型沿用渠道/分组档位价。
 type ModelPlazaService struct {
 	channelRepo    ChannelRepository
@@ -96,8 +96,7 @@ func NewModelPlazaService(
 
 // ListGroups 返回模型广场数据：每个活跃分组附带其可用模型与定价。
 //
-// 模型枚举口径与 ListAvailable 一致（Active 渠道、SupportedModels ∪ 全局定价回落、
-// 平台隔离），仅把顶层从渠道换成分组：
+// 模型枚举以 Active 渠道的 SupportedModels 为基础，再加上分组内已列入白名单且独立定价的模型：
 //   - 渠道按 lower(name) 排序后遍历，保证同名模型去重结果确定；
 //   - 同分组同名模型「先见者胜」，仅当已存条目无定价而新条目有定价时升级替换；
 //   - token 模型的单价与阶梯按实收口径合成（见 ResolveContextPricingSchedule），
@@ -171,8 +170,20 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 				idx = make(map[modelKey]int, len(supported))
 				modelIdx[gid] = idx
 			}
-			for j := range supported {
-				m := supported[j]
+			models := supported
+			group := groupEnt[gid]
+			if group.ModelAllowlist.Enabled {
+				for k := range group.ModelPricing {
+					price := &group.ModelPricing[k]
+					for _, name := range price.Models {
+						_, wildcard := splitWildcardSuffix(name)
+						if !wildcard && group.ModelAllowlist.Allows(name) {
+							models = append(models, SupportedModel{Name: name, Platform: price.Platform, Pricing: price})
+						}
+					}
+				}
+			}
+			for _, m := range models {
 				if pg.Platform == PlatformComposite {
 					if !isConcreteRequestPlatform(m.Platform) {
 						continue

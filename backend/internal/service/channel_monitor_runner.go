@@ -71,6 +71,7 @@ type scheduledMonitor struct {
 	name     string
 	interval time.Duration
 	jitter   time.Duration // 每轮 ± [0, jitter] 的均匀随机偏移；0 = 固定间隔
+	firstRun time.Time
 	cancel   context.CancelFunc
 }
 
@@ -142,7 +143,7 @@ func (r *ChannelMonitorRunner) Start() {
 // Schedule 为指定监控创建（或重置）独立定时任务。
 //   - m.Enabled=false 或 APIKeyDecryptFailed=true → 等同于 Unschedule(m.ID)
 //   - 已存在的任务会先被取消再重建（适用于 IntervalSeconds 变更场景）
-//   - 新任务立即触发首次检测，之后按 IntervalSeconds 周期触发
+//   - 一小时内的监控立即首次检测，长周期监控从最近一次检测或创建时间算起
 func (r *ChannelMonitorRunner) Schedule(m *ChannelMonitor) {
 	if r == nil || m == nil {
 		return
@@ -190,6 +191,14 @@ func (r *ChannelMonitorRunner) Schedule(m *ChannelMonitor) {
 		jitter:   jitter,
 		cancel:   cancel,
 	}
+	// Long-period probes keep their cadence across gateway restarts and edits.
+	if interval > time.Hour {
+		reference := m.CreatedAt
+		if m.LastCheckedAt != nil {
+			reference = *m.LastCheckedAt
+		}
+		task.firstRun = reference.Add(interval)
+	}
 	r.tasks[m.ID] = task
 	r.wg.Add(1)
 	r.mu.Unlock()
@@ -233,15 +242,12 @@ func (r *ChannelMonitorRunner) Stop() {
 	r.pool.StopAndWait()
 }
 
-// runScheduled 单个监控的循环：立即触发首次（满足"新建/启用即跑"），
-// 之后按 interval ± jitter 周期触发；ctx 取消即退出。
+// runScheduled 等待首次检测到期，之后按 interval ± jitter 周期触发；ctx 取消即退出。
 // 用 timer 而非 ticker：jitter > 0 时每轮等待时长都需要重新随机化。
 func (r *ChannelMonitorRunner) runScheduled(ctx context.Context, task *scheduledMonitor) {
 	defer r.wg.Done()
 
-	r.fire(ctx, task)
-
-	timer := time.NewTimer(task.nextDelay())
+	timer := time.NewTimer(time.Until(task.firstRun))
 	defer timer.Stop()
 	for {
 		select {

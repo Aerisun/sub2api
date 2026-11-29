@@ -142,6 +142,32 @@ func TestListPlazaGroups_CompositeIncludesConfiguredConcretePlatforms(t *testing
 	require.InDelta(t, openAIPrice, *out[0].Models[1].Pricing.InputPrice, 1e-12)
 }
 
+func TestListPlazaGroups_IncludesGroupOnlyPricedModels(t *testing.T) {
+	ch := Channel{
+		ID: 1, Name: "multi", Status: StatusActive, GroupIDs: []int64{9, 103},
+		ModelPricing: []ChannelModelPricing{{Platform: PlatformOpenAI, Models: []string{"gpt-6.2-sol"}}},
+	}
+	groups := []Group{
+		{ID: 9, Platform: PlatformComposite, RateMultiplier: 1,
+			ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"gpt-6.2-sol", "claude-haiku-5-5"}},
+			ModelPricing: []ChannelModelPricing{
+				{Platform: PlatformAnthropic, Models: []string{"claude-haiku-5-5", "claude-fable-5-2", "claude-*"}},
+			}},
+		{ID: 103, Platform: PlatformComposite, RateMultiplier: 2,
+			ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"gpt-6.2-sol"}}},
+	}
+
+	out, err := newPlazaService([]Channel{ch}, groups, nil).ListGroups(context.Background())
+
+	require.NoError(t, err)
+	require.Len(t, out, 2)
+	require.Len(t, out[0].Models, 2)
+	require.Equal(t, "claude-haiku-5-5", out[0].Models[0].Name)
+	require.Equal(t, PlatformAnthropic, out[0].Models[0].Platform)
+	require.Len(t, out[1].Models, 1)
+	require.Equal(t, "gpt-6.2-sol", out[1].Models[0].Name)
+}
+
 func TestListPlazaGroups_CompositeAndOrdinaryGroupsDoNotLeakPlatforms(t *testing.T) {
 	ch := Channel{
 		ID: 1, Name: "multi", Status: StatusActive, GroupIDs: []int64{10, 20},

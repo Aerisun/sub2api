@@ -78,7 +78,7 @@ func (ChannelMonitor) Fields() []ent.Field {
 		field.Bool("enabled").
 			Default(true),
 		field.Int("interval_seconds").
-			Range(15, 3600),
+			Range(15, 10800),
 		field.Int("jitter_seconds").
 			Default(0).
 			Range(0, 3600).

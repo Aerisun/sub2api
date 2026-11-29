@@ -878,6 +878,29 @@ func TestPricingCatalogUsesOpenAIModalModelRates(t *testing.T) {
 	}
 }
 
+func TestPricingCatalogUsesOfficialClaudeHaikuCacheRates(t *testing.T) {
+	prices := &PricingService{}
+	data, _, err := prices.buildPricingData([]byte(`{
+		"claude-haiku-5-5":{"input_cost_per_token":0.000001,"output_cost_per_token":0.000005}
+	}`))
+	require.NoError(t, err)
+	prices.pricingData = data
+	billing := NewBillingService(&config.Config{}, prices)
+	rate, err := billing.GetModelPricing("claude-haiku-5-5")
+	require.NoError(t, err)
+	require.Equal(t, 0.10e-6, rate.InputPricePerToken)
+	require.Equal(t, 0.50e-6, rate.OutputPricePerToken)
+	require.Equal(t, 0.125e-6, rate.CacheCreation5mPrice)
+	require.Equal(t, 0.20e-6, rate.CacheCreation1hPrice)
+	require.Equal(t, 0.01e-6, rate.CacheReadPricePerToken)
+	require.True(t, rate.SupportsCacheBreakdown)
+	require.Equal(t, 100_000, rate.LongContextInputThreshold)
+	require.Equal(t, 5.0, rate.LongContextInputMultiplier)
+	require.Equal(t, 5.0, rate.LongContextOutputMultiplier)
+	require.False(t, billing.shouldApplySessionLongContextPricing(UsageTokens{CacheReadTokens: 100_000}, rate))
+	require.True(t, billing.shouldApplySessionLongContextPricing(UsageTokens{CacheReadTokens: 100_000, InputTokens: 1}, rate))
+}
+
 func TestParsePricingData_PreservesPriorityAndServiceTierFields(t *testing.T) {
 	raw := map[string]any{
 		"gpt-5.4": map[string]any{
