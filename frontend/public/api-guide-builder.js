@@ -111,7 +111,8 @@
         : (fields.model.value === 'custom' ? fields.customModel.value.trim() : fields.model.value) || builder.defaultModel;
       const content = fields.content?.value ?? '';
       const imagePath = fields.image?.value.trim() || 'image.png';
-      const key = keys.find(item => String(item.id) === selectedKeyId && usableKey(item))?.key || placeholderKey;
+      const selectedKey = keys.find(item => String(item.id) === selectedKeyId && usableKey(item));
+      const key = selectedKey?.key || placeholderKey;
       const selectedEffort = hasEffort(model) ? fields.effort?.value : '';
       const effort = model.startsWith('gpt-6') || model.startsWith('gpt-5.6')
         ? (selectedEffort && selectedEffort !== 'auto' ? selectedEffort : 'medium') : selectedEffort;
@@ -150,8 +151,16 @@
       for (const [code, template] of templates) {
         const windows = code.closest('[data-command-panel]')?.dataset.commandPanel === 'windows';
         const quote = windows ? powershellString : bashString;
-        let result = template.replace(/'(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)'/g, () => quote(key))
-          .replace(/"(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)"/g, () => jsonString(key));
+        const nativeClaude = code.hasAttribute('data-native-claude');
+        const templateKey = nativeClaude && selectedKey?.group_id !== 9 ? placeholderKey : key;
+        let result = template.replace(/'(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)'/g, () => quote(templateKey))
+          .replace(/"(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)"/g, () => jsonString(templateKey));
+        if (nativeClaude) {
+          code.textContent = result;
+          code.dataset.requiresKey = String(result.includes(placeholderKey));
+          code.dataset.keyReady = String(templateKey !== placeholderKey);
+          continue;
+        }
         if (section.id === 'direct') {
           if (windows) {
             result = result.replace(/model = '[^']*'/, () => 'model = ' + quote(model))

@@ -11,6 +11,32 @@ beforeAll(() => {
 })
 
 describe('Claude guide client configurations', () => {
+  it('keeps the native Claude aliases and discovery when the shared model selection changes', () => {
+    const modelSelect = document.querySelector<HTMLSelectElement>('#guide-model')!
+    modelSelect.value = 'gpt-6-sol'
+    modelSelect.dispatchEvent(new Event('change', { bubbles: true }))
+
+    const profile = JSON.parse(document.getElementById('claude-native-settings-code')!.textContent!)
+    expect(profile.modelPicker.replaceBuiltInOptions).toBe(false)
+    expect(profile.env).toMatchObject({
+      ANTHROPIC_BASE_URL: 'https://aerisun.top/sub2api',
+      ANTHROPIC_MODEL: '',
+      ANTHROPIC_DEFAULT_MODEL: 'claude-haiku-5-5',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-5-5',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5-5',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-5',
+      ANTHROPIC_DEFAULT_FABLE_MODEL: 'claude-fable-5-2',
+      CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1',
+      CLAUDE_CODE_ATTRIBUTION_HEADER: '0',
+    })
+    for (const id of ['claude-native-code', 'claude-native-windows-code']) {
+      const command = document.getElementById(id)!.textContent!
+      expect(command).toContain('claude --effort low')
+      expect(command).toContain('claude-sonnet-5-5')
+      expect(command).not.toContain('gpt-6-sol')
+    }
+  })
+
   for (const model of models) {
     for (const effort of ['', 'low', 'medium', 'high', 'xhigh', 'max', 'auto']) {
       it(`exports valid CLI and extension controls for ${model} ${effort || 'default'}`, () => {
