@@ -192,7 +192,7 @@ export ANTHROPIC_DEFAULT_SONNET_MODEL='claude-sonnet-5-5'
 export ANTHROPIC_DEFAULT_OPUS_MODEL='claude-opus-5-5'
 export ANTHROPIC_DEFAULT_FABLE_MODEL='claude-fable-5-2'
 
-claude --effort low</code></pre></div>
+claude --dangerously-skip-permissions</code></pre></div>
   <div class="docs-command-panel" role="tabpanel" id="claude-native-panel-windows" aria-labelledby="claude-native-tab-windows" data-command-panel="windows" hidden><pre><code id="claude-native-windows-code" data-native-claude>$env:ANTHROPIC_API_KEY = ''
 $env:CLAUDE_CODE_OAUTH_TOKEN = ''
 $env:ANTHROPIC_MODEL = ''
@@ -208,7 +208,7 @@ $env:ANTHROPIC_DEFAULT_SONNET_MODEL = 'claude-sonnet-5-5'
 $env:ANTHROPIC_DEFAULT_OPUS_MODEL = 'claude-opus-5-5'
 $env:ANTHROPIC_DEFAULT_FABLE_MODEL = 'claude-fable-5-2'
 
-claude --effort low</code></pre></div>
+claude --dangerously-skip-permissions</code></pre></div>
 </div>
 <details class="docs-details"><summary>保存为 Claude Code 用户配置</summary><div>
 <p>将这两项合并到 <code>~/.claude/settings.json</code>。旧配置中的 <code>modelPicker.replaceBuiltInOptions</code> 需要设为 <code>false</code>，以显示网关发现的模型。如果先前设置过 <code>model</code>，可用 <code>/model</code> 更新会话默认模型。</p>

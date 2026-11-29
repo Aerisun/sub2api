@@ -31,7 +31,7 @@ describe('Claude guide client configurations', () => {
     })
     for (const id of ['claude-native-code', 'claude-native-windows-code']) {
       const command = document.getElementById(id)!.textContent!
-      expect(command).toContain('claude --effort low')
+      expect(command.trim().split('\n').at(-1)).toBe('claude --dangerously-skip-permissions')
       expect(command).toContain('claude-sonnet-5-5')
       expect(command).not.toContain('gpt-6-sol')
     }
