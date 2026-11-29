@@ -4,6 +4,19 @@
   "unit": "1M tokens",
   "policy": "Review all 21 model cards and 3 tool capabilities. Keep verified developer/DeepSeek reference cards and owner-approved image tiers; lower five site token cards to moderate service margins. Local vector/scoring outputs remain free. Tool aliases retain delegated billing and are not flattened into independent model tariffs.",
   "models": {
+    "gemini-4-neon": {
+      "source": "https://aistudio.google.com/docs/models/gemini-4-neon#pricing",
+      "status": "developer_standard",
+      "note": "采用 Google Gemini API 标准美元价。缓存读取按隐式缓存计费。",
+      "pricing": {
+        "platform": "gemini",
+        "models": ["gemini-4-neon"],
+        "billing_mode": "token",
+        "input_price": 3e-06,
+        "output_price": 1.5e-05,
+        "cache_read_price": 1.5e-07
+      }
+    },
     "gpt-realtime-2.1": {
       "source": "https://developers.openai.com/api/docs/pricing#realtime-and-audio-generation-models",
       "status": "developer_standard",
