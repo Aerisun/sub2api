@@ -68,6 +68,25 @@ test("current models expose their native tiers rather than gateway aliases", () 
 test("always-thinking models never receive a disable switch", () => {
   assert.equal(validEffort("kimi-k3", "none"), "low");
 });
+test("Claude models share their picker group and keep their reasoning controls", () => {
+  for (const model of [
+    "claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5-5",
+    "claude-sonnet-5-5", "claude-sonnet-4-6",
+  ]) {
+    const { brand, color } = modelProfile(model);
+    assert.equal(brand, "Claude");
+    assert.equal(color, "claude");
+  }
+  for (const model of [
+    "claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5",
+  ]) {
+    assert.deepEqual(reasoningParams(model, "high"), {});
+  }
+  assert.deepEqual(reasoningParams("claude-sonnet-4-6", "high"), {
+    reasoning_effort: "high",
+    thinking: { type: "adaptive" },
+  });
+});
 test("off and on reach the correct provider controls", () => {
   assert.deepEqual(reasoningParams("qwen3.8-max", "none"), {
     reasoning_effort: "none",

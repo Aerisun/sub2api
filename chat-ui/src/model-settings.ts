@@ -35,11 +35,15 @@ export const effortDetails: Record<
 // Sources and the gateway's provider-specific mappings are recorded in README.
 export function modelProfile(model: string = ""): ModelProfile {
   const name = model.toLowerCase().split("/").at(-1) || "";
-  if (/^claude-(?:sonnet-4-6|opus-4-6-thinking)$/.test(name)) {
+  if (name.startsWith("claude-")) {
+    const supportsEffort = /^claude-(?:sonnet-4-6|opus-4-6-thinking)$/.test(name);
     const alwaysThinking = name === "claude-opus-4-6-thinking";
     return {
-      brand: "Claude", mark: "C", color: "claude", family: "claude",
-      efforts: [...(alwaysThinking ? [] : ["none" as Effort]), "low", "medium", "high", "xhigh", "max", "auto"],
+      brand: "Claude", mark: "C", color: "claude",
+      family: supportsEffort ? "claude" : "unknown",
+      efforts: supportsEffort
+        ? [...(alwaysThinking ? [] : ["none" as Effort]), "low", "medium", "high", "xhigh", "max", "auto"]
+        : [],
       alwaysThinking,
     };
   }

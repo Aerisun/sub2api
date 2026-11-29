@@ -11,6 +11,7 @@ import { providerIcons, type ProviderIconKey } from "./provider-icons";
 
 const brandIconKeys: Record<string, ProviderIconKey> = {
   OpenAI: "openai",
+  Claude: "claude",
   NVIDIA: "nvidia",
   DeepSeek: "deepseek",
   GLM: "zhipu",
@@ -29,8 +30,8 @@ export function BrandIcon({ brand, color }: { brand: string; color: string }) {
     >
       {icon ? (
         <svg
-          viewBox="0 0 24 24"
-          fill="currentColor"
+          viewBox={icon.viewBox ?? "0 0 24 24"}
+          fill={icon.color}
           fillRule="evenodd"
           aria-hidden="true"
           focusable="false"
