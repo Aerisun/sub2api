@@ -2342,7 +2342,7 @@ func TestCompleteAPIKeyCodexModelsManifestForClientFiltersOfficialNonAgentModels
 	require.Equal(t, codexModelsManifestBodyETag(manifest.Body), manifest.ETag)
 }
 
-func TestAdjustAPIKeyCodexModelsManifest(t *testing.T) {
+func TestAdjustCodexModelsManifestForHostedWebSearch(t *testing.T) {
 	tests := []struct {
 		name string
 		body string
@@ -2367,7 +2367,7 @@ func TestAdjustAPIKeyCodexModelsManifest(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := adjustAPIKeyCodexModelsManifest([]byte(tt.body), nil)
+			got, err := adjustCodexModelsManifestForHostedWebSearch([]byte(tt.body), nil)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, string(got))
 		})
@@ -2397,9 +2397,10 @@ func TestFetchCodexModelsManifestAPIKeyDisablesResponsesLiteForAffectedModels(t 
 	require.Equal(t, manifest.ETag, notModified.ETag)
 }
 
-func TestFetchCodexModelsManifestOAuthPreservesResponsesLite(t *testing.T) {
-	const manifestBody = ` {"models":[{"slug":"gpt-5.6-sol","use_responses_lite":true}]} `
+func TestFetchCodexModelsManifestOAuthAdvertisesHostedWebSearch(t *testing.T) {
+	const manifestBody = ` {"models":[{"slug":"gpt-6.1-sol","use_responses_lite":true},{"slug":"gpt-5.6-codex","use_responses_lite":true}]} `
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"upstream-models"`)
 		_, _ = w.Write([]byte(manifestBody))
 	}))
 	defer server.Close()
@@ -2410,7 +2411,9 @@ func TestFetchCodexModelsManifestOAuthPreservesResponsesLite(t *testing.T) {
 	s := &OpenAIGatewayService{}
 	manifest, err := s.FetchCodexModelsManifest(context.Background(), newCodexModelsTestAccount(), "0.145.0", "")
 	require.NoError(t, err)
-	require.Equal(t, manifestBody, string(manifest.Body))
+	require.JSONEq(t, `{"models":[{"slug":"gpt-6.1-sol","use_responses_lite":false},{"slug":"gpt-5.6-codex","use_responses_lite":true}]}`, string(manifest.Body))
+	require.Equal(t, codexModelsManifestBodyETag(manifest.Body), manifest.ETag)
+	require.Equal(t, `"upstream-models"`, manifest.upstreamETag)
 }
 
 func TestConvertOpenAIModelListToCompleteCodexManifest(t *testing.T) {

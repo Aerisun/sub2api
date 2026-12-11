@@ -99,8 +99,8 @@ def eligible(body, kind, path, search=False):
         return False
     model = body.get("model", "") if kind != "gemini" else urlsplit(path).path.split("/models/", 1)[-1].split(":")[0]
     # All chat models share the internal tool; media/embedding endpoints do not.
-    if not isinstance(model, str) or not model.strip() or any(
-            part in model.lower() for part in ("embedding", "rerank", "gpt-image", "image-generation")):
+    if not isinstance(model, str) or not model.strip() or re.search(
+            r"embedding|(?:^|[/-])embed(?:-|$)|rerank|gpt-image|image-generation", model, re.IGNORECASE):
         return False
     # Responses clients receive the upstream native image_generation events.
     # Anthropic/Chat clients use the native gateway Images adapter below because

@@ -4,8 +4,11 @@
  * 带 token 请求时后端会额外返回专属分组与用户专属倍率。
  */
 
-import { apiClient } from './client'
+import { apiClient, buildApiUrl } from './client'
 import type { UserPricingInterval, UserSupportedModelPricing } from './channels'
+import type { ApiResponse } from '@/types'
+
+export const PUBLIC_PRICING_GROUP_ID = 9
 
 /** 官方参考价（USD per token，与计费目录同源；字段缺失 = 目录未覆盖）。 */
 export interface PlazaOfficialPricing {
@@ -92,6 +95,17 @@ export async function getModelPlaza(options?: { signal?: AbortSignal }): Promise
   const { data } = await apiClient.get<ModelPlazaResponse>('/model-plaza', {
     signal: options?.signal
   })
+  if (data.groups.some((group) => group.id === PUBLIC_PRICING_GROUP_ID)) return data
+
+  // Restricted accounts can still see the advertised prices when the plaza is public.
+  const response = await fetch(buildApiUrl('/model-plaza'), {
+    credentials: 'omit',
+    signal: options?.signal,
+  })
+  if (response.ok) {
+    const preview: ApiResponse<ModelPlazaResponse> = await response.json()
+    if (preview.code === 0) return preview.data
+  }
   return data
 }
 

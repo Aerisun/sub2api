@@ -3,6 +3,7 @@ package apicompat
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -60,24 +61,8 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 				Input: sanitizeAnthropicToolUseInput(item.Name, item.Arguments),
 			})
 		case "web_search_call":
-			toolUseID := "srvtoolu_" + item.ID
-			query := ""
-			if item.Action != nil {
-				query = item.Action.Query
-			}
-			inputJSON, _ := json.Marshal(map[string]string{"query": query})
-			blocks = append(blocks, AnthropicContentBlock{
-				Type:  "server_tool_use",
-				ID:    toolUseID,
-				Name:  "web_search",
-				Input: inputJSON,
-			})
-			emptyResults, _ := json.Marshal([]struct{}{})
-			blocks = append(blocks, AnthropicContentBlock{
-				Type:      "web_search_tool_result",
-				ToolUseID: toolUseID,
-				Content:   emptyResults,
-			})
+			toolUse, result := anthropicWebSearchBlocks(item)
+			blocks = append(blocks, toolUse, result)
 		}
 	}
 
@@ -93,6 +78,59 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 	}
 
 	return out
+}
+
+type anthropicWebSearchResult struct {
+	Type             string  `json:"type"`
+	URL              string  `json:"url"`
+	Title            string  `json:"title"`
+	PageAge          *string `json:"page_age"`
+	EncryptedContent string  `json:"encrypted_content"`
+}
+
+func anthropicWebSearchBlocks(item ResponsesOutput) (AnthropicContentBlock, AnthropicContentBlock) {
+	toolUseID := "srvtoolu_" + item.ID
+	query := ""
+	results := []anthropicWebSearchResult{}
+	if action := item.Action; action != nil {
+		query = action.Query
+		if query == "" && len(action.Queries) > 0 {
+			query = action.Queries[0]
+		}
+		seen := make(map[string]struct{}, len(action.Sources))
+		for _, source := range action.Sources {
+			if source.Type != "" && source.Type != "url" {
+				continue
+			}
+			results = appendAnthropicWebSearchResult(results, seen, source.URL, source.Title)
+		}
+		if action.Type == "open_page" || action.Type == "find_in_page" {
+			results = appendAnthropicWebSearchResult(results, seen, action.URL, "")
+		}
+	}
+	input, _ := json.Marshal(map[string]string{"query": query})
+	content, _ := json.Marshal(results)
+	return AnthropicContentBlock{
+			Type: "server_tool_use", ID: toolUseID, Name: "web_search", Input: input,
+		}, AnthropicContentBlock{
+			Type: "web_search_tool_result", ToolUseID: toolUseID, Content: content,
+		}
+}
+
+func appendAnthropicWebSearchResult(results []anthropicWebSearchResult, seen map[string]struct{}, rawURL, title string) []anthropicWebSearchResult {
+	rawURL = strings.TrimSpace(rawURL)
+	if _, duplicate := seen[rawURL]; duplicate {
+		return results
+	}
+	link, err := url.Parse(rawURL)
+	if err != nil || (link.Scheme != "https" && link.Scheme != "http") || link.Hostname() == "" || link.User != nil {
+		return results
+	}
+	if title = strings.TrimSpace(title); title == "" {
+		title = link.Hostname()
+	}
+	seen[rawURL] = struct{}{}
+	return append(results, anthropicWebSearchResult{Type: "web_search_result", URL: rawURL, Title: title})
 }
 
 func anthropicUsageFromResponsesUsage(usage *ResponsesUsage) AnthropicUsage {
@@ -637,58 +675,22 @@ func resToAnthHandleOutputItemDone(evt *ResponsesStreamEvent, state *ResponsesEv
 	return nil
 }
 
-// resToAnthHandleWebSearchDone converts an OpenAI web_search_call output item
-// into Anthropic server_tool_use + web_search_tool_result content block pairs.
-// This allows Claude Code to count the searches performed.
 func resToAnthHandleWebSearchDone(evt *ResponsesStreamEvent, state *ResponsesEventToAnthropicState) []AnthropicStreamEvent {
-	var events []AnthropicStreamEvent
-	events = append(events, closeCurrentBlock(state)...)
-
-	toolUseID := "srvtoolu_" + evt.Item.ID
-	query := ""
-	if evt.Item.Action != nil {
-		query = evt.Item.Action.Query
-	}
-	inputJSON, _ := json.Marshal(map[string]string{"query": query})
-
-	// Emit server_tool_use block (start + stop).
-	idx1 := state.ContentBlockIndex
-	events = append(events, AnthropicStreamEvent{
-		Type:  "content_block_start",
-		Index: &idx1,
-		ContentBlock: &AnthropicContentBlock{
-			Type:  "server_tool_use",
-			ID:    toolUseID,
-			Name:  "web_search",
-			Input: inputJSON,
-		},
-	})
-	events = append(events, AnthropicStreamEvent{
-		Type:  "content_block_stop",
-		Index: &idx1,
-	})
-	state.ContentBlockIndex++
-
-	// Emit web_search_tool_result block (start + stop).
-	// Content is empty because OpenAI does not expose individual search results;
-	// the model consumes them internally and produces text output.
-	emptyResults, _ := json.Marshal([]struct{}{})
-	idx2 := state.ContentBlockIndex
-	events = append(events, AnthropicStreamEvent{
-		Type:  "content_block_start",
-		Index: &idx2,
-		ContentBlock: &AnthropicContentBlock{
-			Type:      "web_search_tool_result",
-			ToolUseID: toolUseID,
-			Content:   emptyResults,
-		},
-	})
-	events = append(events, AnthropicStreamEvent{
-		Type:  "content_block_stop",
-		Index: &idx2,
-	})
-	state.ContentBlockIndex++
-
+	events := closeCurrentBlock(state)
+	toolUse, result := anthropicWebSearchBlocks(*evt.Item)
+	input := toolUse.Input
+	toolUse.Input = json.RawMessage(`{}`)
+	useIndex := state.ContentBlockIndex
+	resultIndex := useIndex + 1
+	events = append(events,
+		AnthropicStreamEvent{Type: "content_block_start", Index: &useIndex, ContentBlock: &toolUse},
+		AnthropicStreamEvent{Type: "content_block_delta", Index: &useIndex,
+			Delta: &AnthropicDelta{Type: "input_json_delta", PartialJSON: string(input)}},
+		AnthropicStreamEvent{Type: "content_block_stop", Index: &useIndex},
+		AnthropicStreamEvent{Type: "content_block_start", Index: &resultIndex, ContentBlock: &result},
+		AnthropicStreamEvent{Type: "content_block_stop", Index: &resultIndex},
+	)
+	state.ContentBlockIndex += 2
 	return events
 }
 

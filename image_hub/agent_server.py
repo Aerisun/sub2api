@@ -24,6 +24,7 @@ from image_hub.client_disconnect import ClientDisconnectMonitor
 from image_hub.response_latency import ResponseLatency, record as record_response_latency
 from image_hub.image_intent import self_contained_calculation, wants_image_generation
 from internal_tools import http_api
+from internal_tools.anthropic_search import native_search_tool, search_message, stream_search_message
 from internal_tools.chat_bridge import ToolExecutor, inject_search, search_eligible
 from internal_tools.web_search import WebSearchExecutor, search_model
 from internal_tools.image_tools import RECOGNITION_SLOTS, RECOGNITION_UPSTREAM_SLOTS, MAX_BODY as IMAGE_TOOL_MAX_BODY
@@ -237,6 +238,21 @@ class Handler(BaseHTTPRequestHandler):
             if kind and isinstance(model, str) and 0 < len(model) <= 200:
                 streaming = bool(body.get('stream')) or kind == 'gemini' and ':streamGenerateContent' in self.path
                 self.response_latency = ResponseLatency(model, kind, streaming, len(raw), request_started)
+            if kind == 'anthropic' and self.headers.get('User-Agent', '').lower().startswith('claude-cli/'):
+                tool = native_search_tool(body)
+                if tool is None or os.environ.get('AGENT_WEB_SEARCH_ENABLED', '1') == '0':
+                    return self.passthrough(raw)
+                if origin and origin not in ORIGINS:
+                    return self.reply(403, {'type': 'error', 'error': {'type': 'permission_error', 'message': 'Origin is not allowed'}})
+                search = WebSearchExecutor(http_api.credential(self), GATEWAY, http_api.client_headers(self))
+                try:
+                    message = search_message(body, tool, search)
+                except HubError as error:
+                    error_type = {401: 'authentication_error', 403: 'permission_error'}.get(error.status, 'invalid_request_error')
+                    return self.reply(error.status, {'type': 'error', 'error': {'type': error_type, 'message': error.message}})
+                if body.get('stream'):
+                    return self.reply(200, stream_search_message(message), 'text/event-stream; charset=utf-8')
+                return self.reply(200, message)
             try:
                 allowed = eligible(body, kind, self.path) and wants_image_generation(body, kind)
                 search_allowed = search_eligible(body, kind, self.path) and not self_contained_calculation(body, kind)
@@ -448,7 +464,9 @@ def main():
     count = int(os.environ.get('AGENT_IMAGE_BRIDGE_WORKERS', '4'))
     if not 1 <= count <= 8:
         raise SystemExit('AGENT_IMAGE_BRIDGE_WORKERS must be between 1 and 8')
-    server = AgentHTTPServer(("127.0.0.1", int(os.environ.get("AGENT_IMAGE_BRIDGE_PORT", "8094"))), Handler)
+    host = os.environ.get("AGENT_IMAGE_BRIDGE_HOST", "127.0.0.1")
+    port = int(os.environ.get("AGENT_IMAGE_BRIDGE_PORT", "8094"))
+    server = AgentHTTPServer((host, port), Handler)
     serve_workers(server, count)
 
 

@@ -20,6 +20,7 @@
     const bashString = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
     const powershellString = value => "'" + value.replace(/'/g, "''") + "'";
     const jsonString = value => JSON.stringify(value);
+    const isEmbeddingModel = model => /embedding|(?:^|[/-])embed(?:-|$)/i.test(model);
     const hasEffort = model => model.startsWith('claude-') || (model.startsWith('gemini-') && !model.includes('image'))
       || model.startsWith('gpt-6') || model.startsWith('gpt-5.6')
       || ['kimi-k3', 'kimi-k3-free', 'deepseek-v4.1-flash'].includes(model)
@@ -144,7 +145,7 @@
       const modelPicker = {
         replaceBuiltInOptions: true,
         options: [...new Set([...fields.model.options].map(option => option.value))]
-          .filter(id => id !== 'custom' && !id.includes('embedding') && !id.includes('reranker') && !id.includes('image'))
+          .filter(id => id !== 'custom' && !isEmbeddingModel(id) && !id.includes('rerank') && !id.includes('image'))
           .map(id => ({model: id, label: id, ...(id.startsWith('claude-') ? {} : {behavesAs: hasEffort(id) ? 'claude-sonnet-5' : 'claude-sonnet-4-6'})})),
       };
       const texts = content.split(/\r?\n/).filter(line => line.trim());
@@ -186,7 +187,7 @@
             result = result.replace(/model = '[^']*'/, () => 'model = ' + quote(model))
               .replace(/input = @\([^\n]*\)/, () => 'input = @(' + texts.map(quote).join(', ') + ')');
           } else if (code.id === 'embedding-python-code') {
-            result = result.replace(/"model": "qwen3-embedding-4b"/, () => '"model": ' + jsonString(model))
+            result = result.replace(/"model": "[^"]+"/, () => '"model": ' + jsonString(model))
               .replace(/"input": \[[^\n]*\]/, () => '"input": [' + texts.map(jsonString).join(', ') + ']')
               .replace(/"query": "[^"\n]*"/, () => '"query": ' + jsonString(content));
           } else {
@@ -396,7 +397,7 @@
       options.label = group.querySelector('h3').textContent;
       for (const button of group.querySelectorAll('[data-model-id]')) {
         const model = button.dataset.modelId;
-        if (!model.includes('embedding') && !model.includes('reranker') && !model.includes('image')) options.append(new Option(model, model));
+        if (!isEmbeddingModel(model) && !model.includes('rerank') && !model.includes('image')) options.append(new Option(model, model));
       }
       if (options.children.length) fields.model.append(options);
     }
@@ -422,8 +423,8 @@
       : fields.model.value.startsWith('gpt-') && !fields.model.value.startsWith('gpt-6.2-') ? 'medium' : 'low';
     effortField.hidden = !hasEffort(fields.model.value);
     const embeddingField = field('embeddingModel', '向量模型', 'select');
-    for (const model of catalog.filter(model => model.includes('embedding'))) fields.embeddingModel.append(new Option(model, model));
-    if (!fields.embeddingModel.options.length) fields.embeddingModel.append(new Option('qwen3-embedding-4b', 'qwen3-embedding-4b'));
+    for (const model of catalog.filter(isEmbeddingModel)) fields.embeddingModel.append(new Option(model, model));
+    if (!fields.embeddingModel.options.length) fields.embeddingModel.append(new Option('nemotron-3.5-embed-8b', 'nemotron-3.5-embed-8b'));
     embeddingField.hidden = true;
     const toolField = field('tool', '工具', 'select');
     for (const [value,label] of [['image_generation','生图'],['image_recognition','识图'],['web_search','联网搜索']]) fields.tool.append(new Option(label,value));

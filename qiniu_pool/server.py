@@ -16,6 +16,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import secrets
 import signal
 import socket
@@ -31,6 +32,8 @@ from qiniu_pool.probe import sanitized
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "deployment/private/config/qiniu-pool.json"
 MAX_BODY = 32 * 1024 * 1024
+MESSAGES_PATH = "/v1/messages"
+MESSAGE_STOP = re.compile(rb'(?m)^(?:event:[ \t]*message_stop|data:[ \t]*\{[ \t]*"type"[ \t]*:[ \t]*"message_stop"[ \t]*\})[ \t]*\r?$')
 
 
 class Unavailable(Exception):
@@ -382,7 +385,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def reply(self, status, data, retry_after=None, upstream_model=None):
+    def reply(self, status, data, retry_after=None, upstream_model=None, extra_headers=()):
         raw = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -392,12 +395,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Sub2api-Upstream-Model", upstream_model)
         if retry_after:
             self.send_header("Retry-After", str(max(1, math.ceil(retry_after))))
+        for name, value in extra_headers:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(raw)
 
-    def authorized(self):
+    def authorized(self, allow_api_key=False):
         return hmac.compare_digest(self.headers.get("Authorization", ""),
-                                   "Bearer " + self.server.internal_key)
+                                   "Bearer " + self.server.internal_key) or (
+            allow_api_key and hmac.compare_digest(self.headers.get("X-Api-Key", ""), self.server.internal_key)
+        )
 
     def do_GET(self):
         if self.server.public_asset(self):return
@@ -451,15 +458,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.connection.settimeout(150)
+        path = self.path.partition("?")[0]
+        anthropic = path == MESSAGES_PATH and bool(self.server.anthropic_models)
+        supported = self.path == "/v1/chat/completions" or anthropic
         # Close rejected/unread POST bodies to prevent keepalive desynchronization.
-        if self.path != "/v1/chat/completions" or not self.authorized():
+        if not supported or not self.authorized(allow_api_key=anthropic):
             self.close_connection = True
-            return self.reply(404 if self.path != "/v1/chat/completions" else 401,
+            return self.reply(401 if supported else 404,
                               {"error": {"message": "Unknown endpoint or invalid internal credential"}})
+        models = self.server.anthropic_models if anthropic else self.server.models
         try:
             raw = self.read_body()
             body = json.loads(raw)
-            if not isinstance(body, dict) or body.get("model") not in self.server.models:
+            if not isinstance(body, dict) or body.get("model") not in models:
                 return self.reply(404, {"error": {"message": "Model is not in the verified allowlist"}})
         except (ValueError, TypeError):
             self.close_connection = True
@@ -507,7 +518,12 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 headers = {"Authorization": "Bearer " + lease.member.secret,
                            "Content-Type": "application/json", "Accept-Encoding": "identity"}
-                with self.server.upload_context(native) as upload, self.server.client.stream("POST", self.server.upstream+"/v1/chat/completions",
+                if anthropic:
+                    headers["anthropic-version"] = self.headers.get("anthropic-version", "2023-06-01")
+                    beta = self.headers.get_all("anthropic-beta")
+                    if beta:
+                        headers["anthropic-beta"] = ",".join(beta)
+                with self.server.upload_context(native) as upload, self.server.client.stream("POST", self.server.upstream+self.path,
                                                headers=headers, content=upstream_raw if upload is native else json.dumps(upload,ensure_ascii=False,separators=(',',':')).encode(),
                                                **self.server.request_options(pre_deadline, body)) as response:
                     wait = retry_seconds(response.headers.get("Retry-After"))
@@ -532,9 +548,14 @@ class Handler(BaseHTTPRequestHandler):
                         if not data or len(data) > MAX_BODY:
                             raise ValueError("Empty or oversized upstream response")
                         value = json.loads(data)
-                        if not isinstance(value,dict) or not isinstance(value.get("choices"),list) or not value["choices"] or value.get("error"):
+                        if not isinstance(value, dict) or value.get("error"):
                             raise ValueError("Malformed upstream response")
-                        if self.server.require_semantic_first_event and not any(
+                        if anthropic:
+                            if value.get("type") != "message" or not isinstance(value.get("content"), list):
+                                raise ValueError("Malformed upstream response")
+                        elif not isinstance(value.get("choices"), list) or not value["choices"]:
+                            raise ValueError("Malformed upstream response")
+                        elif self.server.require_semantic_first_event and not any(
                             isinstance(choice,dict) and isinstance(choice.get("message"),dict) and
                             any(choice["message"].get(field) for field in ("content","reasoning_content","reasoning","thinking","tool_calls","function_call"))
                             for choice in value["choices"]
@@ -567,6 +588,13 @@ class Handler(BaseHTTPRequestHandler):
                             event = json.loads(payload)
                             if not isinstance(event,dict) or event.get("error"):
                                 raise ValueError("Upstream stream failed before content")
+                            if anthropic:
+                                if event.get("type") == "message_stop":
+                                    raise ValueError("Empty upstream stream")
+                                if event.get("type") in ("message_start", "content_block_start", "content_block_delta", "message_delta"):
+                                    valid_event = True
+                                    break
+                                continue
                             if event.get("choices") is not None and (not isinstance(event["choices"],list) or
                                     any(not isinstance(choice,dict) or not isinstance(choice.get("delta") or {},dict) for choice in event["choices"])):
                                 raise ValueError("Malformed upstream response")
@@ -580,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not valid_event:
                         raise ValueError("Upstream returned no model events")
                     pool.remember_route(logical, logical_affinity, model)
-                    terminal=self.server.stream_terminal(body)
+                    terminal = None if anthropic else self.server.stream_terminal(body)
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.send_header("Cache-Control", "no-cache")
@@ -604,18 +632,22 @@ class Handler(BaseHTTPRequestHandler):
                     if end is not None:first=first[:end]
                     emit(first)
                     tail = first[-64:]
-                    completed = end is not None if terminal is not None else b"data: [DONE]" in first
+                    stream_completed = MESSAGE_STOP.search if anthropic else lambda data: b"data: [DONE]" in data
+                    completed = end is not None if terminal is not None else bool(stream_completed(first))
                     for chunk in (() if completed and terminal is not None else iterator):
                         if deadline and time.monotonic() >= deadline:
                             raise TimeoutError("Upstream response deadline exceeded")
                         if chunk:
                             end=terminal.feed(chunk) if terminal is not None else None
-                            completed |= end is not None if terminal is not None else b"data: [DONE]" in tail+chunk
+                            completed |= end is not None if terminal is not None else bool(stream_completed(tail+chunk))
                             tail = (tail+chunk)[-64:]
                             emit(chunk if end is None else chunk[:end])
                             if end is not None:break
                     if not completed:
-                        emit(b'data: {"error":{"type":"upstream_error","message":"Upstream stream ended before completion"}}\n\n')
+                        if anthropic:
+                            emit(b'event: error\ndata: {"type":"error","error":{"type":"api_error","message":"Upstream stream ended before completion"}}\n\n')
+                        else:
+                            emit(b'data: {"error":{"type":"upstream_error","message":"Upstream stream ended before completion"}}\n\n')
                     elif terminal is not None and not terminal.explicit_done:
                         # Original finish and usage frames have been forwarded.
                         # Complete the transport envelope without inventing
@@ -661,6 +693,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
+    handler_class = Handler
     daemon_threads = True
     request_queue_size = 128
     pool_class = Pool
@@ -733,6 +766,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, address, config, keys, internal_key, upstream="https://api.qnaigc.com"):
         self.pool = self.pool_class(keys, config)
         self.models = set(config["models"])
+        self.anthropic_models = set(config.get("anthropic_models", []))
         self.internal_key = internal_key
         self.upstream = upstream.rstrip("/")
         self.first_event_seconds = float(config.get("first_event_seconds", 0))
@@ -740,11 +774,12 @@ class Server(ThreadingHTTPServer):
         self.client = httpx.Client(trust_env=False,
                                    timeout=httpx.Timeout(float(config.get("read_timeout", 120)), connect=4, write=20, pool=1),
                                    transport=ProxySafeTransport(trust_env=False, proxy=config.get("proxy"),
+                                     http2=bool(config.get("http2")),
                                      limits=httpx.Limits(max_connections=self.pool.capacity+4,
                                                       max_keepalive_connections=self.pool.capacity+4,
                                                       keepalive_expiry=300)))
         self.workers = threading.BoundedSemaphore(max(16, self.pool.capacity*3))
-        super().__init__(address, Handler)
+        super().__init__(address, self.handler_class)
 
     def process_request(self, request, client_address):
         if not self.workers.acquire(blocking=False):

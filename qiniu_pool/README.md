@@ -1,6 +1,10 @@
 # 七牛转发池
 
-本机认证入口为 8095，供应商请求和模型映射沿用当前部署。唯一实际配置为 `deployment/private/config/qiniu-pool.json`，密钥在 `secrets/qiniu/`，状态在配置指定的 `data/` 文件中。模型名称、价格和推理参数由现有网关配置决定。
+本机认证入口为 8095，供应商请求和模型映射沿用当前部署。systemd 服务读取 `deployment/private/config/qiniu-pool.json`，密钥在 `secrets/qiniu/`，状态保存在配置指定的文件中。模型名称、价格和推理参数由现有网关配置决定。
+
+`models` 控制 Chat Completions 的模型范围，`anthropic_models` 控制原生 Messages 的模型范围。两个入口共用密钥、并发额度和会话亲和设置。Messages 会原样转发消息体和 SSE 事件，并保留 Anthropic 版本和 beta 请求头。
+
+恢复部署可通过 `deploy/docker-compose.qiniu.yml` 扩展 `qiniu-pool` 服务。该服务与网关共用 `egress` 网络命名空间，通过 `127.0.0.1:8095` 通信。恢复配置从 `deployment/private/recovery/qiniu-pool.json` 挂载，密钥从 `secrets/qiniu/` 只读挂载。
 
 `moonshotai/kimi-k3-free` 已下架，其唯一公开别名 `kimi-K3` 同步撤下；不再加入探测、渠道监控或部署示例，不自动切换到其他收费规格。
 

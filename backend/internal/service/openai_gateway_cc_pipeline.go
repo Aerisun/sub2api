@@ -16,6 +16,8 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 	"go.uber.org/zap"
 )
 
@@ -165,6 +167,45 @@ func (s *OpenAIGatewayService) resolveCCFallbackTarget(account *Account) (apiKey
 	return apiKey, targetURL, nil
 }
 
+const chatCompletionsUseRequiredForNamedToolChoice = "chat_completions_use_required_for_named_tool_choice"
+
+// Some Chat Completions relays accept required but reject a named choice.
+// Requiring the only offered tool preserves the caller's selected function.
+func adaptNamedChatCompletionsToolChoice(account *Account, body []byte) []byte {
+	if account == nil || account.Extra[chatCompletionsUseRequiredForNamedToolChoice] != true {
+		return body
+	}
+	choice := gjson.GetBytes(body, "tool_choice")
+	name := choice.Get("function.name").String()
+	if choice.Get("type").String() != "function" || name == "" {
+		return body
+	}
+	tools := gjson.GetBytes(body, "tools")
+	var selected gjson.Result
+	for _, tool := range tools.Array() {
+		if tool.Get("type").String() == "function" && tool.Get("function.name").String() == name {
+			selected = tool
+			break
+		}
+	}
+	if !selected.Exists() {
+		return body
+	}
+
+	adapted, err := sjson.SetBytes(body, "tool_choice", "required")
+	if err != nil {
+		return body
+	}
+	if tools.Get("#").Int() == 1 {
+		return adapted
+	}
+	adapted, err = sjson.SetRawBytes(adapted, "tools", []byte("["+selected.Raw+"]"))
+	if err != nil {
+		return body
+	}
+	return adapted
+}
+
 // sendCCUpstreamRequest 构建并发送 CC 上游请求：分离的上游 context、OpenAI HTTP
 // profile、标准头（含流式 Accept 切换）、客户端 header 白名单透传、自定义 UA 与
 // 账号级 header 覆写，最后经代理发出。传输层失败（DNS/TCP/TLS，无 HTTP 响应）
@@ -203,6 +244,7 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	// 字段，上游 400 "The `reasoning_content` in the thinking mode must be
 	// passed back to the API"。在共用出站点补空格占位，真实明文不覆盖。
 	body = ensureDeepSeekChatReasoningPlaceholders(account, body)
+	body = adaptNamedChatCompletionsToolChoice(account, body)
 	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 	var headerGuard *openAIFirstOutputHeaderGuard
 	if hasAuxiliaryImages {

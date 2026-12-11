@@ -2046,17 +2046,17 @@ func (s *OpenAIGatewayService) fetchCodexModelsManifestUpstream(ctx context.Cont
 				retryable: true,
 			}
 		}
-		body, err = adjustAPIKeyCodexModelsManifest(body, request.credentialAccount)
-		if err != nil {
-			return nil, &codexModelsManifestUpstreamError{
-				err: infraerrors.Newf(
-					http.StatusBadGateway,
-					"OPENAI_CODEX_MODELS_UPSTREAM_INVALID_MANIFEST",
-					"codex models manifest upstream could not be adjusted: %v",
-					err,
-				),
-				retryable: true,
-			}
+	}
+	body, err = adjustCodexModelsManifestForHostedWebSearch(body, request.credentialAccount)
+	if err != nil {
+		return nil, &codexModelsManifestUpstreamError{
+			err: infraerrors.Newf(
+				http.StatusBadGateway,
+				"OPENAI_CODEX_MODELS_UPSTREAM_INVALID_MANIFEST",
+				"codex models manifest upstream could not be adjusted: %v",
+				err,
+			),
+			retryable: true,
 		}
 	}
 	etag := response.upstreamETag
@@ -2067,7 +2067,7 @@ func (s *OpenAIGatewayService) fetchCodexModelsManifestUpstream(ctx context.Cont
 		upstreamSourceBody:           append([]byte(nil), upstreamBody...),
 		convertedFromOpenAIModelList: convertedFromOpenAIModelList,
 	}
-	if request.useAPIKeyUpstream && !bytes.Equal(body, upstreamBody) {
+	if !bytes.Equal(body, upstreamBody) {
 		manifest.ETag = codexModelsManifestBodyETag(body)
 	}
 	return manifest, nil
@@ -2084,18 +2084,18 @@ func CodexModelsManifestETag(body []byte) string {
 	return codexModelsManifestBodyETag(body)
 }
 
-var apiKeyCodexModelsWithoutResponsesLite = map[string]struct{}{
-	"gpt-6-astra":   {},
-	"gpt-5.6-sol":   {},
-	"gpt-5.6-terra": {},
-	"gpt-5.6-luna":  {},
+func codexModelUsesHostedWebSearch(modelID string) bool {
+	switch canonicalizeOpenAIModelAliasSpelling(modelID) {
+	case "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna":
+		return true
+	default:
+		return isOpenAIGPT6Model(modelID)
+	}
 }
 
-// adjustAPIKeyCodexModelsManifest prevents Codex from selecting Responses
-// Lite for custom API key providers. Those clients do not install web.run in
-// Lite mode, so the affected model manifests must advertise the full Responses
-// path. Return the original body when no targeted true value is present.
-func adjustAPIKeyCodexModelsManifest(body []byte, account *Account) ([]byte, error) {
+// Expose full Responses for models that support hosted web_search through the
+// gateway. A custom Codex provider in Lite mode omits that hosted tool.
+func adjustCodexModelsManifestForHostedWebSearch(body []byte, account *Account) ([]byte, error) {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return nil, fmt.Errorf("decode JSON object: %w", err)
@@ -2119,10 +2119,7 @@ func adjustAPIKeyCodexModelsManifest(body []byte, account *Account) ([]byte, err
 		if account != nil {
 			target = account.GetMappedModel(slug)
 		}
-		if isOpenAIGPT6AstraModel(target) {
-			target = "gpt-6-astra"
-		}
-		if _, targeted := apiKeyCodexModelsWithoutResponsesLite[target]; !targeted {
+		if !codexModelUsesHostedWebSearch(target) {
 			continue
 		}
 		var useResponsesLite bool
@@ -2255,7 +2252,7 @@ func (s *OpenAIGatewayService) CompleteAPIKeyCodexModelsManifestForClient(manife
 	if err != nil {
 		return err
 	}
-	body, err = adjustAPIKeyCodexModelsManifest(body, account)
+	body, err = adjustCodexModelsManifestForHostedWebSearch(body, account)
 	if err != nil {
 		return err
 	}

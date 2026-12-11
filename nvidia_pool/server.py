@@ -11,6 +11,7 @@ import time
 
 import httpx
 
+from nvidia_pool.retrieval import NvidiaHandler, NvidiaRetrievalCache, RERANK_PATH, RETRIEVAL_ROUTES
 from qiniu_pool.server import Pool, Lease, Member, Server, Unavailable, MAX_BODY
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +37,7 @@ def sanitized(value):
 class NvidiaPool(Pool):
     def __init__(self, keys, config, **kwargs):
         super().__init__(keys, config, **kwargs)
+        self.rotate_keys = bool(config.get('rotate_keys', False))
         self.expansion_lock = threading.Lock()
         self.key_rpm = int(config.get('key_rpm', 40))
         if not 1 <= self.key_rpm <= 40:
@@ -67,6 +69,8 @@ class NvidiaPool(Pool):
         self.model_availability = {model:{'available':False,'reason':reason,'checked_at':time.time()}
             for model,reason in config.get('unavailable_models',{}).items()}
         configured_models = set(config['models']) if 'models' in config else None
+        if configured_models is not None and config.get('retrieval_enabled'):
+            configured_models.update(route[0] for route in RETRIEVAL_ROUTES.values())
         if self.state_path and self.state_path.exists():
             state = json.loads(self.state_path.read_text())
             self.egress_generation = state.get('egress_generation')
@@ -199,16 +203,21 @@ class NvidiaPool(Pool):
                     if circuit:
                         fresh = [index for index in candidates if index not in circuit.get('avoid',[])]
                         candidates = fresh or candidates
-                    preferred = self.affinity.get(affinity) if affinity else None
-                    minimum_load = min(self.members[index].inflight for index in candidates)
-                    if (preferred and preferred[1]+self.affinity_ttl > now and preferred[0] in candidates
-                            and self.members[preferred[0]].inflight == minimum_load):
-                        index = preferred[0]
-                        self.affinity_hits += 1
+                    if self.rotate_keys:
+                        index = min(candidates, key=lambda i: (i - self.cursor) % len(self.members))
+                        affinity = None
+                        preferred = None
                     else:
-                        index = min(candidates, key=lambda i:(self.members[i].inflight,
-                            len(self.starts.get(self.members[i].label, ())), self.members[i].requests,
-                            (i-self.cursor)%len(self.members)))
+                        preferred = self.affinity.get(affinity) if affinity else None
+                        minimum_load = min(self.members[index].inflight for index in candidates)
+                        if (preferred and preferred[1]+self.affinity_ttl > now and preferred[0] in candidates
+                                and self.members[preferred[0]].inflight == minimum_load):
+                            index = preferred[0]
+                            self.affinity_hits += 1
+                        else:
+                            index = min(candidates, key=lambda i:(self.members[i].inflight,
+                                len(self.starts.get(self.members[i].label, ())), self.members[i].requests,
+                                (i-self.cursor)%len(self.members)))
                     self.cursor = (index+1)%len(self.members)
                     if affinity:
                         # Busy healthy keys keep their cache home. A failed key
@@ -354,6 +363,7 @@ class NvidiaPool(Pool):
             now = self.clock()
             result.pop('remaining_rpm',None)
             result.update(service='nvidia-pool',key_rpm=self.key_rpm,
+                key_selection='round_robin' if self.rotate_keys else 'affinity',
                 vision_capacity=self.vision_capacity,workload_inflight=dict(self.workload_inflight),
                 model_capacities=dict(self.model_capacities),queue_seconds=self.queue_seconds,
                 model_inflight=dict(self.model_inflight),
@@ -378,16 +388,17 @@ def prepare_request(body):
             raise ValueError(field+' must be an object')
     name = out['model'].rsplit('/',1)[-1]
     thinking = out.get('thinking') or {}
-    effort = out.get('reasoning_effort') or (out.get('reasoning') or {}).get('effort') or (out.get('chat_template_kwargs') or {}).get('reasoning_effort') or 'low'
-    effort = str(effort).lower().replace('-','')
-    disabled = (thinking.get('type')=='disabled' or out.get('enable_thinking') is False or effort in ('off','none'))
+    kwargs = dict(out.get('chat_template_kwargs') or {})
+    requested_effort = out.get('reasoning_effort') or (out.get('reasoning') or {}).get('effort') or kwargs.get('reasoning_effort')
+    effort = str(requested_effort or 'low').lower().replace('-','')
+    enable_thinking = out.get('enable_thinking')
+    disabled = (thinking.get('type')=='disabled' or enable_thinking is False or effort in ('off','none'))
     if effort not in ('auto','low','minimal','medium','high','xhigh','max','none','off'):
         raise ValueError('Unsupported effort')
     for field in ('prompt_cache_key','conversation_id','metadata','prompt_cache_options','reasoning','thinking','enable_thinking'):
         out.pop(field,None)
     if 'max_completion_tokens' in out:
         out.setdefault('max_tokens',out.pop('max_completion_tokens'))
-    kwargs = dict(out.get('chat_template_kwargs') or {})
     if name.startswith('nemotron-3'):
         out.pop('reasoning_effort',None)
         kwargs.setdefault('enable_thinking',not disabled)
@@ -404,6 +415,20 @@ def prepare_request(body):
             out['thinking'] = {'type':'disabled'}
         else:
             out['reasoning_effort'] = {'auto':1,'minimal':1,'low':1,'medium':25,'high':50,'xhigh':75,'max':100}[effort]
+    elif name == 'laguna-xs-2.1':
+        out.pop('reasoning_effort', None)
+        out.pop('reasoning_budget', None)
+        kwargs.pop('reasoning_effort', None)
+        if disabled:
+            kwargs['enable_thinking'] = False
+        elif (enable_thinking is True or thinking.get('type') in ('enabled', 'adaptive')
+              or (requested_effort and effort != 'auto')):
+            kwargs.setdefault('enable_thinking', True)
+    elif name == 'minimax-m3.1-flash':
+        out.pop('reasoning_effort', None)
+        out.pop('reasoning_budget', None)
+        kwargs.pop('enable_thinking', None)
+        kwargs['reasoning_effort'] = 'low' if disabled or effort in ('auto', 'minimal') else effort
     elif name.startswith('step-5'):
         # This NVIDIA checkpoint always reasons. Disabling its template switch
         # leaks reasoning into content instead of speeding generation up.
@@ -424,6 +449,7 @@ def has_images(body):
 
 
 class NvidiaServer(Server):
+    handler_class = NvidiaHandler
     pool_class = NvidiaPool
     max_request_body = 96*1024*1024
     retry_transport_errors = True
@@ -548,6 +574,8 @@ class NvidiaServer(Server):
             raise IncompleteGeneration(semantic) from None
 
     def retry_status(self, status, has_fallback, message=None):
+        if status == 429 and self.pool.rotate_keys:
+            return False
         if status == 403:
             text = str(message or '').lower()
             return (not re.search(r'policy|safety|moderation|content.filter',text) and
@@ -563,6 +591,8 @@ class NvidiaServer(Server):
         value={'retry_policy':{'max_attempts':self.max_attempts,'pre_output_timeout':self.pre_output_timeout,
                 'response_timeout':self.response_timeout,'idle_timeout':self.read_timeout,
                 'replay_after_output':False}}
+        if self.retrieval_cache is not None:
+            value['retrieval_cache'] = self.retrieval_cache.snapshot()
         value['retry_policy']['vision']={'pre_output_timeout':self.vision_pre_output_timeout,
             'first_event_seconds':self.vision_first_event_seconds,'idle_timeout':self.vision_read_timeout,
             'tool_first_attempt_seconds':min(self.vision_pre_output_timeout,self.vision_first_event_seconds)}
@@ -614,15 +644,19 @@ class NvidiaServer(Server):
         self.completed_drains=threading.BoundedSemaphore(4)
         super().__init__(*args, **kwargs)
         config = args[1] if len(args) > 1 else kwargs['config']
+        self.retrieval_cache = None
+        if config.get('retrieval_enabled'):
+            self.retrieval_cache = NvidiaRetrievalCache(ttl=float(config.get('retrieval_cache_ttl_seconds', 600)))
 
         # Keep accepted client requests responsive while provider work queues.
         self.workers=threading.BoundedSemaphore(max(16,self.pool.capacity*8))
         self.egress_route_file=config.get('proxy_route_state_file')
-        if config.get('proxy_route_state_file'):
+        if self.egress_route_file:
             from nvidia_pool.egress_transport import EgressTransport
             old=self.client
             self.client=httpx.Client(trust_env=False,timeout=old.timeout,
-                transport=EgressTransport(config['proxy_route_state_file'],trust_env=False,proxy=config['proxy'],
+                transport=EgressTransport(self.egress_route_file,trust_env=False,proxy=config['proxy'],
+                    http2=bool(config.get('http2')),
                     limits=httpx.Limits(max_connections=self.pool.capacity+4,
                         max_keepalive_connections=self.pool.capacity+4,keepalive_expiry=300)))
             old.close()
@@ -643,11 +677,25 @@ class NvidiaServer(Server):
         self.probe_stop = threading.Event()
         self.prober = threading.Thread(target=self.probe_unavailable,daemon=True)
         self.prober.start()
+        self.connection_warmup = None
+        controller = config.get('warmup_mihomo_controller')
+        if controller and self.egress_route_file:
+            from nvidia_pool.warmup import keep_warm
+            targets = {'NVIDIA-SG': self.upstream + '/v1/models'}
+            if self.retrieval_cache is not None:
+                targets['NVIDIA-Rerank-SG'] = 'https://ai.api.nvidia.com' + RERANK_PATH
+            self.connection_warmup = threading.Thread(
+                target=keep_warm, name='nvidia-connection-warmup', daemon=True,
+                args=(self.probe_stop, self.client, controller, self.egress_route_file,
+                      targets, self.client._transport.refresh),
+            )
+            self.connection_warmup.start()
 
     def probe_unavailable(self):
         while not self.probe_stop.wait(300):
             with self.pool.condition:
-                models = [model for model,state in self.pool.model_availability.items() if not state['available']]
+                models = [model for model,state in self.pool.model_availability.items()
+                          if model in self.models and not state['available']]
             for model in models:
                 if self.probe_stop.is_set():
                     return
@@ -688,6 +736,8 @@ class NvidiaServer(Server):
 
     def server_close(self):
         self.probe_stop.set()
+        if self.connection_warmup is not None:
+            self.connection_warmup.join(timeout=9)
         self.prober.join(timeout=10)
         super().server_close()
 

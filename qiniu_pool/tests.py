@@ -168,7 +168,9 @@ class RelayTests(unittest.TestCase):
                 pass
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers["Content-Length"]))
-                cls.received.append({"raw":raw,"authorization":self.headers.get("Authorization")})
+                cls.received.append({"raw":raw,"authorization":self.headers.get("Authorization"),
+                                     "path":self.path,"version":self.headers.get("anthropic-version"),
+                                     "beta":self.headers.get("anthropic-beta"),"api_key":self.headers.get("X-Api-Key")})
                 body = json.loads(raw)
                 error=cls.upstream_sequence.pop(0) if cls.upstream_sequence else cls.upstream_error
                 if error:
@@ -178,7 +180,19 @@ class RelayTests(unittest.TestCase):
                     self.end_headers()
                     self.wfile.write(content)
                     return
-                if body.get("stream"):
+                if self.path.startswith("/v1/messages"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream" if body.get("stream") else "application/json")
+                    self.end_headers()
+                    if body.get("stream"):
+                        self.wfile.write(
+                            b'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":3}}}\n\n'
+                            b'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"OK"}}\n\n'
+                            b'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+                        )
+                    else:
+                        self.wfile.write(b'{"type":"message","content":[{"type":"text","text":"OK"}],"usage":{"input_tokens":3}}')
+                elif body.get("stream"):
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.end_headers()
@@ -209,7 +223,8 @@ class RelayTests(unittest.TestCase):
         type(self).upstream_sequence = []
         type(self).thinking_gate = None
         self.received.clear()
-        self.relay = Server(("127.0.0.1",0),{"models":["model"],"capacity":4,"per_key":1,"model_rpm":0,"global_rpm":0},["provider-one","provider-two"],"local-only",f"http://127.0.0.1:{self.upstream.server_port}")
+        self.relay = Server(("127.0.0.1",0),{"models":["model"],"anthropic_models":["claude-model"],
+            "capacity":4,"per_key":1,"model_rpm":0,"global_rpm":0},["provider-one","provider-two"],"local-only",f"http://127.0.0.1:{self.upstream.server_port}")
         self.worker = threading.Thread(target=self.relay.serve_forever, daemon=True)
         self.worker.start()
         self.port = self.relay.server_port
@@ -236,6 +251,36 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(self.received[0]["authorization"],"Bearer provider-one")
         self.assertIn(b'"prompt_tokens":3',data)
         self.assertIn(b'data: [DONE]',data)
+
+    def test_anthropic_messages_forward_native_payload_and_events(self):
+        path = "/v1/messages?beta=true"
+        for stream in (False, True):
+            with self.subTest(stream=stream):
+                raw = json.dumps({"model":"claude-model","stream":stream,
+                    "system":[{"type":"text","text":"instructions","cache_control":{"type":"ephemeral"}}]}).encode()
+                conn = http.client.HTTPConnection("127.0.0.1",self.port,timeout=5)
+                try:
+                    conn.request("POST",path,raw,{"X-Api-Key":"local-only","Anthropic-Version":"2023-06-01",
+                                                 "Anthropic-Beta":"test-beta","Content-Type":"application/json"})
+                    response = conn.getresponse()
+                    self.assertEqual(response.status,200)
+                    data = response.read()
+                finally:
+                    conn.close()
+                upstream = self.received[-1]
+                self.assertEqual(upstream["raw"],raw)
+                self.assertEqual(upstream["path"],path)
+                self.assertEqual(upstream["version"],"2023-06-01")
+                self.assertEqual(upstream["beta"],"test-beta")
+                self.assertTrue(upstream["authorization"].startswith("Bearer provider-"))
+                self.assertIsNone(upstream["api_key"])
+                self.assertIn(b'"input_tokens":3',data)
+                if stream:
+                    self.assertIn(b'event: message_stop',data)
+                    self.assertNotIn(b'event: error',data)
+                    self.assertNotIn(b'[DONE]',data)
+                else:
+                    self.assertEqual(json.loads(data)["content"][0]["text"],"OK")
 
     def test_kimi_keeps_local_affinity_without_sending_private_routing_fields(self):
         self.check_kimi_fields("moonshotai/kimi-k3")

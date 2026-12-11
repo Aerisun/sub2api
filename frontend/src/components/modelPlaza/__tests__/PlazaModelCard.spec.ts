@@ -58,11 +58,18 @@ describe('Model cards display site charges', () => {
     for (const price of ['$3.00', '$15.00', '$0.30', '$3.75', '$6.00'])
       expect(text).toContain(price)
     expect(text).toContain('Anthropic')
-    expect(text).toContain('大一统')
+    expect(text).not.toContain('大一统')
     expect(text).not.toContain('$99')
     expect(text).not.toContain('$999')
     expect(text).not.toContain('official')
     expect(text).not.toContain('antigravity')
+  })
+
+  it.each(['nemotron-3.5-embed-8b', 'nemotron-3.5-rerank-8b'])('uses the NVIDIA icon for %s in Other Models', (name) => {
+    const wrapper = card(model({ name, platform: 'openai' }))
+    expect(wrapper.text()).toContain('modelPlaza.cards.otherModels')
+    expect(wrapper.findComponent({ name: 'ProviderIcon' }).props('provider')).toBe('nvidia')
+    expect(wrapper.find('.plaza-brand-icon svg path').exists()).toBe(true)
   })
 
   it('applies the user rate to every token price instead of the group default', () => {

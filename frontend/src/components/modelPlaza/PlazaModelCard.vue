@@ -9,15 +9,12 @@
     }"
     data-testid="plaza-model-card"
   >
-    <div class="flex items-center justify-between gap-3">
-      <div class="flex items-center gap-2.5 text-sm font-medium text-gray-600 dark:text-dark-300">
-        <span class="plaza-brand-icon flex h-9 w-9 items-center justify-center rounded-xl">
-          <Icon v-if="toolKey" :name="toolIcon" size="md" />
-          <ProviderIcon v-else :provider="brand.provider" :size="23" />
-        </span>
-        {{ brand.label || t('keys.providers.other') }}
-      </div>
-      <span class="plaza-brand-badge rounded-md px-2 py-1 text-xs">{{ group.name }}</span>
+    <div class="flex items-center gap-2.5 text-sm font-medium text-gray-600 dark:text-dark-300">
+      <span class="plaza-brand-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
+        <Icon v-if="toolKey" :name="toolIcon" size="md" />
+        <ProviderIcon v-else :provider="brand.provider" :size="23" />
+      </span>
+      {{ brand.label || t('keys.providers.other') }}
     </div>
     <h3
       class="mt-4 min-h-[3rem] break-words font-mono text-base font-semibold leading-6 text-gray-900 dark:text-white"
@@ -316,14 +313,11 @@ function intervalLabel(interval: UserPricingInterval): string {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--model-accent) 14%, transparent);
 }
 .plaza-model-card .plaza-brand-icon span { color: inherit; }
-.plaza-model-card .plaza-brand-badge { color: #64748b; background: rgb(148 163 184 / 9%); }
-.dark .plaza-model-card .plaza-brand-badge { color: #a6b3c5; background: rgb(148 163 184 / 9%); }
 .plaza-main-prices dd { font-size: 1.375rem; line-height: 1.35; white-space: nowrap; }
 .plaza-extra-area { margin-top: auto; min-height: 101px; padding-top: 20px; }
 .dark .plaza-model-card dt,
 .dark .plaza-model-card > p { color: #bac5d4; }
 
 .plaza-brand-icon { color: var(--model-accent); }
-.plaza-brand-badge { color: var(--model-accent); }
 .plaza-price { color: var(--model-accent); }
 </style>

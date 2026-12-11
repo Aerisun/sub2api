@@ -37,6 +37,17 @@ func isCNProviderConcurrencyLimit403(account *Account, upstreamMsg string) bool 
 		strings.TrimSpace(upstreamMsg) == kimiConcurrentRequestLimitMessage
 }
 
+// A New API relay rejects an individual request when its estimated charge
+// exceeds the wallet balance. Smaller requests can still use the same account.
+func isCNProviderRequestPrechargeError(account *Account, statusCode int, body []byte) bool {
+	if statusCode != http.StatusForbidden || account == nil || !account.IsCNProvider() {
+		return false
+	}
+	upstreamError := gjson.GetBytes(body, "error")
+	return upstreamError.Get("code").String() == "insufficient_user_quota" &&
+		strings.HasPrefix(strings.TrimSpace(upstreamError.Get("message").String()), "预扣费额度失败")
+}
+
 // cnQuotaExhausted403ErrorType 是 Kimi Coding Plan 配额窗口耗尽的 403 错误类型。
 // 与并发限制 403（见 isCNProviderConcurrencyLimit403）不同，这是 5h/weekly
 // 窗口耗尽的限流信号：窗口到期后自动恢复，绝不能落入通用 403 升级计数

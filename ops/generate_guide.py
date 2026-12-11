@@ -20,7 +20,7 @@ FAMILIES = (
     ('deepseek-', 'DeepSeek'), ('qwen', 'Qwen'), ('minimax-', 'MiniMax'),
     ('gemini-', 'Gemini'),
     ('gte-', 'GTE'),
-    ('nemotron-', 'NVIDIA'), ('step-', '阶跃星辰'),
+    ('nemotron-', 'NVIDIA'), ('nvidia/', 'NVIDIA'), ('step-', '阶跃星辰'),
 )
 # Image understanding confirmed through routed endpoints; text-only Nemotron uses internal vision tools.
 VERIFIED_IMAGE_MODELS = {'deepseek-v4.1-flash', 'qwen3.8-flash', 'qwen3.8-max', 'Nemotron-3.5'}

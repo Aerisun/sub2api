@@ -465,6 +465,28 @@ class SchedulingTests(unittest.TestCase):
 
 
 class ControlTests(unittest.TestCase):
+    def test_laguna_preserves_default_and_uses_native_thinking_switch(self):
+        model = 'poolside/laguna-xs-2.1'
+        history = [{'role': 'assistant', 'content': 'OK', 'reasoning_content': 'prior reasoning'}]
+        basic = prepare_request({'model': model, 'messages': history})
+        self.assertEqual(basic['chat_template_kwargs'], {})
+        enabled = prepare_request({'model': model, 'messages': history,
+                                   'thinking': {'type': 'enabled'}, 'reasoning_effort': 'high'})
+        self.assertEqual(enabled['chat_template_kwargs'], {'enable_thinking': True})
+        self.assertEqual(enabled['messages'], history)
+        disabled = prepare_request({'model': model, 'reasoning_effort': 'none',
+                                    'chat_template_kwargs': {'enable_thinking': True}})
+        self.assertEqual(disabled['chat_template_kwargs'], {'enable_thinking': False})
+        self.assertNotIn('reasoning_effort', disabled)
+
+    def test_minimax_m31_flash_uses_native_effort_levels(self):
+        model = 'minimaxai/minimax-m3.1-flash'
+        high = prepare_request({'model': model, 'reasoning': {'effort': 'high'}})
+        self.assertEqual(high['chat_template_kwargs'], {'reasoning_effort': 'high'})
+        low = prepare_request({'model': model, 'reasoning_effort': 'none',
+                               'chat_template_kwargs': {'enable_thinking': False}})
+        self.assertEqual(low['chat_template_kwargs'], {'reasoning_effort': 'low'})
+
     def test_native_cache_identifiers_are_consumed_locally_but_history_remains(self):
         body = {'model':'stepfun-ai/step-5-preview','prompt_cache_key':'private',
                 'conversation_id':'private','metadata':{'session_id':'private'},

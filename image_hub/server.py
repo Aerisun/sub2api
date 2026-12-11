@@ -193,7 +193,7 @@ class Hub:
         self.images = self.directory / "generated"
         self.images.mkdir(mode=0o700, exist_ok=True)
         self.db_path = self.directory / "tasks.sqlite3"
-        self.gateway, self.upstream, self.env = gateway, upstream, env or read_env()
+        self.gateway, self.upstream, self.env = gateway, upstream, read_env() if env is None else env
         self.max_concurrent_tasks = configured_limit("IMAGE_GENERATION_CONCURRENCY", 16)
         self.slots = threading.BoundedSemaphore(self.max_concurrent_tasks)
         self.cache_lock = threading.Lock()
@@ -591,7 +591,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.umask(0o077)
-    server = ThreadingHTTPServer(("127.0.0.1", 8092), Handler)
+    server = ThreadingHTTPServer((os.environ.get("IMAGE_HUB_HOST", "127.0.0.1"), 8092), Handler)
     server.hub = Hub()
     threading.Thread(target=server.hub.housekeeping, daemon=True).start()
     server.serve_forever()

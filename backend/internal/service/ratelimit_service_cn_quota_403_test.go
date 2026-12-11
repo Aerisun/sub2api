@@ -5,11 +5,15 @@ package service
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,6 +36,50 @@ func newCNQuotaExhaustedTestAccount(resetIn time.Duration) *Account {
 }
 
 const kimiWeeklyQuotaExhaustedBody = `{"error":{"message":"You've reached your weekly (7-day) usage limit. Your quota will reset when the current 7-day window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/membership/subscription?tab=quota","type":"access_terminated_error"}}`
+
+func TestDeepSeekPrechargeRejectionKeepsAccountAvailable(t *testing.T) {
+	const body = `{"error":{"code":"insufficient_user_quota","type":"new_api_error","message":"预扣费额度失败, 用户剩余额度: ＄0.50, 需要预扣费额度: ＄0.65"}}`
+	repo := &rateLimitAccountRepoStub{}
+	counter := &openAI403CounterCacheStub{counts: []int64{1}}
+	rateLimit := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
+	rateLimit.SetOpenAI403CounterCache(counter)
+	account := &Account{ID: 106, Platform: PlatformDeepseek, Type: AccountTypeAPIKey}
+	gateway := &OpenAIGatewayService{rateLimitService: rateLimit}
+
+	require.False(t, rateLimit.HandleUpstreamError(context.Background(), account, http.StatusForbidden, nil, []byte(body)))
+	require.False(t, isCNProviderRequestPrechargeError(account, http.StatusForbidden, []byte(
+		`{"error":{"code":"insufficient_user_quota","message":"用户额度不足"}}`,
+	)))
+	require.Zero(t, repo.tempCalls)
+	require.Zero(t, repo.setErrorCalls)
+	require.Equal(t, []int64{1}, counter.counts)
+
+	for _, entry := range []string{"messages", "chat", "responses"} {
+		t.Run(entry, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/"+entry, nil)
+			resp := &http.Response{StatusCode: http.StatusForbidden, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
+			require.Nil(t, gateway.failoverOpenAIUpstreamHTTPError(c.Request.Context(), c, account, resp, []byte(body), "", "deepseek-v4.1-flash-1017"))
+
+			var err error
+			if entry == "responses" {
+				_, err = gateway.handleErrorResponse(c.Request.Context(), resp, c, account, nil)
+			} else {
+				writer := writeChatCompletionsError
+				if entry == "messages" {
+					writer = writeAnthropicError
+				}
+				_, err = gateway.handleCompatErrorResponse(resp, c, account, writer)
+			}
+			require.Error(t, err)
+			require.Equal(t, http.StatusPaymentRequired, rec.Code)
+			require.Contains(t, rec.Body.String(), "billing_error")
+			require.NotContains(t, rec.Body.String(), "0.50")
+			require.True(t, IsResponseCommitted(c))
+		})
+	}
+}
 
 // runKimi403 以 403 + 给定响应体驱动 HandleUpstreamError，返回 shouldDisable。
 func runKimi403(service *RateLimitService, account *Account, body string) bool {

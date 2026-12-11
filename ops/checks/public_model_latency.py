@@ -114,7 +114,7 @@ def chat(client, key, model, endpoint, round_number, target_ms):
 
 def inference(client, key, model):
     nonce = secrets.token_hex(12)
-    embedding = "embedding" in model
+    embedding = model in api.EMBEDDING_MODELS
     endpoint = "/embeddings" if embedding else "/rerank"
     body = ({"model": model, "input": nonce+"杭州西湖有哪些景点？"} if embedding else
             {"model": model, "query": nonce+"杭州西湖有哪些景点？",
@@ -123,7 +123,8 @@ def inference(client, key, model):
     start = time.monotonic()
     try:
         response = client.post(PUBLIC+endpoint, json=body, headers={"Authorization": "Bearer "+key})
-        row.update(status=response.status_code, cache_status=response.headers.get("Cache-Status"))
+        cache_status = response.headers.get("X-Sub2API-Result-Cache") or response.headers.get("Cache-Status", "")
+        row.update(status=response.status_code, cache_status=cache_status)
         value = response.json()
         row["usage"] = value.get("usage")
         if response.status_code == 200:
@@ -134,7 +135,7 @@ def inference(client, key, model):
                 valid = valid and abs(sum(x*x for x in vector)-1) < .001
             else:
                 valid = value["results"][0]["index"] == 1
-            row["ok"] = valid and value["usage"]["prompt_tokens"] > 0 and "; hit" not in (row["cache_status"] or "")
+            row["ok"] = valid and value["usage"]["prompt_tokens"] > 0 and cache_status != "HIT" and "; hit" not in cache_status
         else:
             row["error_type"] = value.get("error", {}).get("type")
     except Exception as error:
@@ -219,15 +220,16 @@ def main():
             models = args.models or [m for m in report["catalog"]["/models"] if m not in TOOLS]
             assert set(models) <= set(report["catalog"]["/models"]), "Requested model absent from public catalog"
             save()
+            retrieval_models = api.EMBEDDING_MODELS | api.RERANK_MODELS
             for round_number in range(1, args.rounds+1):
-                chat_models = [m for m in models if "embedding" not in m and "rerank" not in m]
+                chat_models = [m for m in models if m not in retrieval_models]
                 endpoint = "/chat/completions" if round_number % 2 else "/v1/chat/completions"
                 with ThreadPoolExecutor(max_workers=3) as pool:
                     futures = [pool.submit(chat, client, key["key"], m, endpoint, round_number, args.target_ms) for m in chat_models]
                     for future in as_completed(futures):
                         record(future.result())
                 for model in models:
-                    if "embedding" in model or "rerank" in model:
+                    if model in retrieval_models:
                         record(inference(client, key["key"], model))
             if args.tools:
                 for name in ("web_search", "image_recognition"):

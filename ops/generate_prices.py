@@ -25,7 +25,7 @@ FAMILY = {
     "claude-": "Claude", "gemini-": "Gemini", "deepseek-": "DeepSeek",
     "glm-": "GLM", "kimi-": "Kimi", "minimax-": "MiniMax", "qwen": "Qwen",
     "gte-": "GTE",
-    "nemotron-": "NVIDIA", "step-": "阶跃星辰",
+    "nemotron-": "NVIDIA", "nvidia/": "NVIDIA", "step-": "阶跃星辰",
     "image_generation": "工具", "image_recognition": "工具", "web_search": "工具",
 }
 PRICE_COLUMNS = (
@@ -115,12 +115,12 @@ def main():
     content = re.sub(r'<p class="docs-lead">.*?</p>', '<p class="docs-lead">以下为当前实际扣费单价。文本、向量与重排按美元 / 百万 Token 计费；图片按模型、分辨率和实际生成张数计费。来源列标明官方价或本站售价。</p>', content, count=1, flags=re.S)
     content = content.replace('<th>图片输出</th></tr>', '<th>图片输出</th><th>计价来源</th></tr>')
     content = content.replace('<th>图片输出</th>', '<th>图片 / 工具计费</th>')
-    notes = ('<div class="docs-sources"><p>Qwen 4B、Qwen Flash/Max 和 Nemotron 使用本站售价，包含推理、上游与运维服务费用。'
+    notes = ('<div class="docs-sources"><p>Qwen Flash/Max 和 Nemotron 使用本站售价，包含推理、上游与运维服务费用。'
              '来源链接用于查看官方或上游参考资料，不表示本站售价是原厂官方价。'
              'DeepSeek 采用七牛繁忙时段固定参考价，未实现原厂峰谷自动切换。</p>'
              '<p>图片使用上表各模型独立的 1K / 2K / 4K 每张售价，按实际生成张数计费；任务轮询不重复收取图片费用。'
              '这些是本站按张售价，不是原厂按 Token 计算的价格。</p>'
-             '<p>本地 Embedding 向量和 Reranker 排序结果不另收输出费。'
+             '<p>向量编码和重排按输入 Token 计费。'
              '工具入口按上表计费，生图选型入口沿用所选模型价格；识图按张、联网搜索按次。'
              '“—”表示没有独立配置该项单价，不代表官方承诺免费。</p></div>')
     content = content.replace('<div class="docs-foot">', notes+'<div class="docs-foot">', 1)

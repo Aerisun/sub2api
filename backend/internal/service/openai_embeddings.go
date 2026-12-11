@@ -47,20 +47,6 @@ func (s *OpenAIGatewayService) ForwardVectorRequest(ctx context.Context, c *gin.
 
 	billingModel := resolveOpenAIForwardModel(account, originalModel, defaultMappedModel)
 	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
-	SetOpsUpstreamModel(c, upstreamModel)
-	upstreamBody := body
-	if upstreamModel != originalModel {
-		upstreamBody = ReplaceModelInBody(body, upstreamModel)
-	}
-
-	logger.L().Debug("openai vector request: forwarding",
-		zap.String("endpoint", endpoint),
-		zap.Int64("account_id", account.ID),
-		zap.String("original_model", originalModel),
-		zap.String("billing_model", billingModel),
-		zap.String("upstream_model", upstreamModel),
-	)
-
 	apiKey := strings.TrimSpace(account.GetOpenAIProtocolAPIKey())
 	if apiKey == "" {
 		return nil, fmt.Errorf("account %d missing api_key", account.ID)
@@ -76,6 +62,30 @@ func (s *OpenAIGatewayService) ForwardVectorRequest(ctx context.Context, c *gin.
 		return nil, fmt.Errorf("invalid base_url: %w", err)
 	}
 	targetURL := buildOpenAIEndpointURL(validatedURL, endpoint)
+	upstreamBody := body
+	nvidiaModel := nvidiaVectorModel(validatedURL, upstreamModel, capability)
+	if nvidiaModel != "" {
+		upstreamBody, err = prepareNVIDIAVectorBody(body, nvidiaModel)
+		if err != nil {
+			writeOpenAIEmbeddingsError(c, http.StatusBadRequest, "invalid_request_error", "Invalid NVIDIA retrieval request")
+			return nil, fmt.Errorf("prepare NVIDIA retrieval request: %w", err)
+		}
+		upstreamModel = nvidiaModel
+		if nvidiaModel == nvidiaRerankModel {
+			targetURL = buildOpenAIEndpointURL(validatedURL, nvidiaRerankPath)
+			SetActualOpenAIUpstreamEndpoint(c, nvidiaRerankPath)
+		}
+	} else if upstreamModel != originalModel {
+		upstreamBody = ReplaceModelInBody(body, upstreamModel)
+	}
+	SetOpsUpstreamModel(c, upstreamModel)
+	logger.L().Debug("openai vector request: forwarding",
+		zap.String("endpoint", endpoint),
+		zap.Int64("account_id", account.ID),
+		zap.String("original_model", originalModel),
+		zap.String("billing_model", billingModel),
+		zap.String("upstream_model", upstreamModel),
+	)
 
 	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 	upstreamReq, err := http.NewRequestWithContext(upstreamCtx, http.MethodPost, targetURL, bytes.NewReader(upstreamBody))
@@ -175,6 +185,17 @@ func (s *OpenAIGatewayService) ForwardVectorRequest(ctx context.Context, c *gin.
 		return nil, fmt.Errorf("read upstream body: %w", err)
 	}
 
+	if nvidiaModel != "" {
+		respBody, err = formatNVIDIAVectorResponse(respBody, body, nvidiaModel, originalModel)
+		if err != nil {
+			writeOpenAIEmbeddingsError(c, http.StatusBadGateway, "upstream_error", "Invalid NVIDIA retrieval response")
+			return nil, fmt.Errorf("format NVIDIA retrieval response: %w", err)
+		}
+		resp.Header.Del("Content-Length")
+		if cache := resp.Header.Get("X-Sub2API-Result-Cache"); cache != "" {
+			c.Header("X-Sub2API-Result-Cache", cache)
+		}
+	}
 	writeOpenAIEmbeddingsUpstreamResponse(c, resp, respBody, s.responseHeaderFilter)
 
 	return &OpenAIForwardResult{

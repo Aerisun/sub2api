@@ -41,6 +41,7 @@ COPY chat-ui/package.json chat-ui/pnpm-lock.yaml ./
 RUN --mount=type=cache,id=sub2api-pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile --prefer-offline
 COPY chat-ui/ ./
+COPY frontend/src/config/aerisunModels.json /app/frontend/src/config/aerisunModels.json
 RUN pnpm run build
 WORKDIR /app/frontend
 
@@ -51,7 +52,12 @@ WORKDIR /app/frontend
 # Copy only that subtree to keep the build dependency minimal.
 COPY frontend/ ./
 COPY docs/legal/ /app/docs/legal/
+ARG VITE_APP_BASE_PATH
+ARG VITE_API_BASE_URL
 RUN pnpm run build
+
+FROM scratch AS web-assets
+COPY --from=frontend-builder /app/backend/internal/web/dist/ /
 
 # -----------------------------------------------------------------------------
 # Stage 2: Backend Builder

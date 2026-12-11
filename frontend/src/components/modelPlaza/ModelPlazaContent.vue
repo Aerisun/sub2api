@@ -74,9 +74,7 @@
       </div>
 
       <!-- 模型卡片仅使用站点实际定价。 -->
-      <div v-if="filteredGroups.length > 0" class="space-y-5">
-        <PlazaGroupSection v-for="g in filteredGroups" :key="g.id" :group="g" />
-      </div>
+      <PlazaGroupSection v-if="filteredGroup?.models.length" :group="filteredGroup" />
       <div
         v-else
         class="rounded-2xl border border-dashed border-gray-300 px-5 py-12 text-center text-sm text-gray-500 dark:border-dark-600 dark:text-dark-400"
@@ -97,7 +95,7 @@ import SearchInput from '@/components/common/SearchInput.vue'
 import { modelBrand } from '@/utils/modelBrand'
 import { isOtherModel, toolLabelKey } from '@/utils/modelCategory'
 import PlazaGroupSection from './PlazaGroupSection.vue'
-import type { ModelPlazaGroup, ModelPlazaResponse } from '@/api/modelPlaza'
+import { PUBLIC_PRICING_GROUP_ID, type ModelPlazaGroup, type ModelPlazaResponse } from '@/api/modelPlaza'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{
@@ -125,10 +123,8 @@ const descriptionHtml = computed(() => {
   return DOMPurify.sanitize(marked.parse(md) as string)
 })
 
-/** 生效倍率 = 用户专属倍率 ?? 分组默认倍率。 */
-function effectiveRate(g: ModelPlazaGroup): number {
-  return g.user_rate_multiplier ?? g.rate_multiplier
-}
+// 大一统 uses the same group ID as the public pricing page.
+const customerGroup = computed(() => props.response?.groups.find((group) => group.id === PUBLIC_PRICING_GROUP_ID))
 
 const brandOrder = ['openai', 'anthropic', 'gemini', 'deepseek', 'zhipu', 'kimi', 'qwen', 'nvidia', 'stepfun', 'minimax', 'other']
 function plazaBrand(model: ModelPlazaGroup['models'][number]) {
@@ -136,11 +132,9 @@ function plazaBrand(model: ModelPlazaGroup['models'][number]) {
 }
 const brands = computed(() => {
   const found = new Map<string, ReturnType<typeof modelBrand>>()
-  for (const group of props.response?.groups ?? []) {
-    for (const model of group.models) {
-      const brand = plazaBrand(model)
-      if (brand.provider) found.set(brand.provider, brand)
-    }
+  for (const model of customerGroup.value?.models ?? []) {
+    const brand = plazaBrand(model)
+    if (brand.provider) found.set(brand.provider, brand)
   }
   return [...found.values()].sort(
     (a, b) => brandOrder.indexOf(a.provider) - brandOrder.indexOf(b.provider),
@@ -154,27 +148,23 @@ watch(brands, (list) => {
     selectedBrand.value = 'all'
 })
 
-const filteredGroups = computed(() => {
+const filteredGroup = computed(() => {
+  const group = customerGroup.value
+  if (!group) return null
   const query = searchQuery.value.trim().toLowerCase()
-  return (props.response?.groups ?? [])
-    .map((group) => ({
-      ...group,
-      models: group.models
-        .filter(
-          (model) =>
-            (selectedBrand.value === 'all' ||
-              plazaBrand(model).provider === selectedBrand.value) &&
-            (!query || model.name.toLowerCase().includes(query) ||
-              (model.tool_name && t(`modelPlaza.cards.${toolLabelKey(model.tool_name)}`).toLowerCase().includes(query))),
-        )
-        .sort(
-          (a, b) =>
-            brandOrder.indexOf(plazaBrand(a).provider) -
-              brandOrder.indexOf(plazaBrand(b).provider) || a.name.localeCompare(b.name),
-        ),
-    }))
-    .filter((group) => group.models.length > 0)
-    .sort((a, b) => effectiveRate(a) - effectiveRate(b) || a.name.localeCompare(b.name))
+  const models = group.models
+    .filter(
+      (model) =>
+        (selectedBrand.value === 'all' || plazaBrand(model).provider === selectedBrand.value) &&
+        (!query || model.name.toLowerCase().includes(query) ||
+          (model.tool_name && t(`modelPlaza.cards.${toolLabelKey(model.tool_name)}`).toLowerCase().includes(query))),
+    )
+    .sort(
+      (a, b) =>
+        brandOrder.indexOf(plazaBrand(a).provider) -
+          brandOrder.indexOf(plazaBrand(b).provider) || a.name.localeCompare(b.name),
+    )
+  return { ...group, models }
 })
 </script>
 

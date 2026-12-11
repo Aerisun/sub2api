@@ -214,7 +214,7 @@ function App() {
           .map((m: { id: string }) => m.id)
           .filter(
             (m: string) =>
-              !/embedding|rerank|image|tts|whisper|sora|video|^web_search$|^gpt-realtime-/i.test(m),
+              !/embedding|(?:^|[/-])embed(?:-|$)|rerank|image|tts|whisper|sora|video|^web_search$|^gpt-realtime-/i.test(m),
           )
           .sort();
         setModels(available);

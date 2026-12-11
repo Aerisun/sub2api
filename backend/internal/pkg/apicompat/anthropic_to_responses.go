@@ -56,6 +56,12 @@ func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
 
 	if len(req.Tools) > 0 {
 		out.Tools = convertAnthropicToolsToResponses(req.Tools)
+		for _, tool := range out.Tools {
+			if tool.Type == "web_search" {
+				out.Include = append(out.Include, ResponsesWebSearchSourcesInclude)
+				break
+			}
+		}
 	}
 
 	// Determine reasoning effort: only output_config.effort controls the

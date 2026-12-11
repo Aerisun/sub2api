@@ -6,6 +6,11 @@ import {
   validEffort,
   chatParams,
 } from "./model-settings.ts";
+test("Lightning defaults to a direct answer and respects a saved thinking tier", () => {
+  assert.deepEqual(chatParams("nemotron-3.5-lightning"), {reasoning_effort:"none", thinking:{type:"disabled"}});
+  assert.deepEqual(chatParams("nemotron-3.5-lightning", "high"), {reasoning_effort:"high", thinking:{type:"enabled"}});
+  assert.equal(validEffort("nemotron-3-ultra"), "low");
+});
 test("Fast is a separate opt-in field and never changes effort or another provider", () => {
   assert.deepEqual(chatParams("gpt-6.1-sol", "max"), {reasoning_effort:"max"});
   assert.deepEqual(chatParams("gpt-6.1-sol", "max", true), {reasoning_effort:"max",service_tier:"fast"});

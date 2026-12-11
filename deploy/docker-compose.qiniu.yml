@@ -1,0 +1,28 @@
+services:
+  qiniu-pool:
+    image: aerisun/sub2api-nvidia-runtime:py312
+    container_name: sub2api-recovery-qiniu-pool
+    restart: unless-stopped
+    user: "${QINIU_POOL_UID:-1034}:${QINIU_POOL_GID:-1034}"
+    network_mode: service:egress
+    depends_on:
+      egress:
+        condition: service_healthy
+        restart: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    command: [python, -m, qiniu_pool.server]
+    volumes:
+      - ../qiniu_pool:/app/qiniu_pool:ro
+      - ../deployment/private/recovery/qiniu-pool.json:/app/deployment/private/config/qiniu-pool.json:ro
+      - ../deployment/private/recovery/state/qiniu:/app/data
+      - ../secrets/qiniu:/app/secrets/qiniu:ro
+    healthcheck:
+      test: [CMD, wget, -q, -T, "3", -O, /dev/null, "http://127.0.0.1:8095/health"]
+      interval: 10s
+      timeout: 4s
+      retries: 5

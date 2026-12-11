@@ -32,6 +32,6 @@ const brands: [string, ModelBrand][] = [
 const other: ModelBrand = { provider: '', label: '', color: '#0f766e', darkColor: '#5eead4', secondaryColor: '#316fa4', darkSecondaryColor: '#8bcfff' }
 
 export function modelBrand(model: string): ModelBrand {
-  const name = model.toLowerCase()
+  const name = model.toLowerCase().replace(/^nvidia\//, '')
   return brands.find(([prefix]) => name.startsWith(prefix))?.[1] ?? other
 }

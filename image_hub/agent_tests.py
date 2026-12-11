@@ -207,7 +207,8 @@ class AgentTests(unittest.TestCase):
                     body = {**BODIES[kind], "model": model}
                     self.assertTrue(eligible(body, kind, "/v1/messages"))
                     self.assertIn(NAME, json.dumps(inject(body, kind)["tools"]))
-        for model in ("gpt-image-2.5", "qwen3-embedding-4b", "qwen3-reranker-4b"):
+        for model in ("gpt-image-2.5", "qwen3-embedding-4b", "qwen3-reranker-4b",
+                      "nemotron-3.5-embed-8b", "nemotron-3.5-rerank-8b"):
             self.assertFalse(eligible({**BODIES["chat"], "model": model}, "chat", "/v1/chat/completions"))
         self.assertEqual(protocol("/api/v1/chat/completions"), "chat")
         self.assertEqual(normalized_path("/api/v1/chat/completions"), "/api/v1/chat/model/completions")

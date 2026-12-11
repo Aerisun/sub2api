@@ -337,6 +337,8 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				)
 			}
 			normalized = litePayload
+		} else if account.IsOpenAIOAuthLike() {
+			normalized = withOpenAIWebSearchSources(normalized)
 		}
 		apiKey := getAPIKeyFromContext(c)
 		imageGenerationAllowed := GroupAllowsImageGeneration(apiKeyGroup(apiKey))

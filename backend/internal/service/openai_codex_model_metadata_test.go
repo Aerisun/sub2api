@@ -713,9 +713,24 @@ func TestAstraCodexToolCapabilitiesKeepAPIKeyResponsesLiteGuard(t *testing.T) {
 	body, err := buildCodexModelsManifestForAccounts(PlatformOpenAI, []string{"my-astra"}, []Account{account}, nil, nil, true)
 	require.NoError(t, err)
 	require.Equal(t, false, decodeCodexManifestModels(t, body)[0]["use_responses_lite"])
-	body, err = adjustAPIKeyCodexModelsManifest([]byte(`{"models":[{"slug":"my-astra","use_responses_lite":true}]}`), &account)
+	body, err = adjustCodexModelsManifestForHostedWebSearch([]byte(`{"models":[{"slug":"my-astra","use_responses_lite":true}]}`), &account)
 	require.NoError(t, err)
 	require.Equal(t, false, decodeCodexManifestModels(t, body)[0]["use_responses_lite"])
+}
+
+func TestCompositeCodexModelCatalogAdvertisesHostedWebSearchForOAuth(t *testing.T) {
+	account := Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Models: map[string]UpstreamModelMetadata{
+		"gpt-6.1-sol": {CodexToolCapabilities: map[string]json.RawMessage{
+			"use_responses_lite": json.RawMessage("true"),
+			"tool_mode":          json.RawMessage(`"code_mode_only"`),
+		}},
+	}})
+	body, err := buildCodexModelsManifestForAccounts(PlatformComposite, []string{"gpt-6.1-sol"}, []Account{account}, nil, nil, true)
+	require.NoError(t, err)
+	model := decodeCodexManifestModels(t, body)[0]
+	require.Equal(t, false, model["use_responses_lite"])
+	require.Equal(t, "code_mode_only", model["tool_mode"])
 }
 
 // Scenario: an OpenAI group keeps a failover account whose mapping points the

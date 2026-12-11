@@ -136,6 +136,7 @@ export function validEffort(model: string, value: string | undefined): Effort {
     deepseek: "low", nemotron: "low", "gemini-web": "low",
   };
   const name = model.toLowerCase().split("/").at(-1);
+  if (name === "nemotron-3.5-lightning" || name === "nemotron-3.5-lightning-30b-a3b") return "none";
   if (name === "gpt-6.1-terra" || name === "gpt-6.2-astra" || name === "gpt-6.2-sol") return "low";
   return initial[profile.family] || "default";
 }

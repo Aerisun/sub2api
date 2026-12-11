@@ -45,6 +45,31 @@ func deepSeekChatFallbackTestConfig() *config.Config {
 	}
 }
 
+func TestAdaptNamedChatCompletionsToolChoice(t *testing.T) {
+	account := &Account{Extra: map[string]any{chatCompletionsUseRequiredForNamedToolChoice: true}}
+	named := []byte(`{
+		"messages":[{"role":"user","content":"status"}],
+		"tools":[
+			{"type":"function","function":{"name":"other","parameters":{"type":"object"}}},
+			{"type":"function","function":{"name":"status","parameters":{"type":"object"}}}
+		],
+		"tool_choice":{"type":"function","function":{"name":"status"}}
+	}`)
+	got := adaptNamedChatCompletionsToolChoice(account, named)
+	require.JSONEq(t, `{
+		"messages":[{"role":"user","content":"status"}],
+		"tools":[{"type":"function","function":{"name":"status","parameters":{"type":"object"}}}],
+		"tool_choice":"required"
+	}`, string(got))
+	require.Equal(t, named, adaptNamedChatCompletionsToolChoice(&Account{}, named))
+	require.Equal(t, got, adaptNamedChatCompletionsToolChoice(account, got))
+
+	auto := []byte(strings.Replace(string(named), `{"type":"function","function":{"name":"status"}}`, `"auto"`, 1))
+	require.Equal(t, auto, adaptNamedChatCompletionsToolChoice(account, auto))
+	missing := []byte(strings.Replace(string(named), `{"name":"status"}`, `{"name":"missing"}`, 1))
+	require.Equal(t, missing, adaptNamedChatCompletionsToolChoice(account, missing))
+}
+
 func TestEnsureDeepSeekChatReasoningPlaceholders(t *testing.T) {
 	deepSeekAccount := openaiPlatformDeepSeekAccount()
 	nativeDeepSeek := &Account{Platform: PlatformDeepseek, Type: AccountTypeAPIKey}
