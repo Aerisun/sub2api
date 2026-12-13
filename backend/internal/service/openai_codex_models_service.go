@@ -538,6 +538,11 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 				descriptor.MultiAgentReasoningEffort = &multiAgentEffort
 				descriptor.MultiAgentVersion = "v2"
 			}
+			if isOpenAIGPT63AstraModel(modelID) {
+				// Match the verified Codex channel's default and expanded windows.
+				descriptor.ContextWindow = 272_000
+				descriptor.MaxContextWindow = 872_000
+			}
 			if isOpenAIGPT6AstraModel(modelID) {
 				// Codex resolves the Ultra workflow to this effort before inference.
 				// openai/codex a9896da3: codex-rs/models-manager/models.json.

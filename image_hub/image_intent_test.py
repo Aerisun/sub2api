@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from image_hub import agent_server
 from image_hub.agent_bridge import NAME, tool_names
-from image_hub.image_intent import self_contained_calculation, wants_image_generation
+from image_hub.image_intent import self_contained_calculation, skip_optional_search, wants_image_generation
 
 
 class ImageIntentTests(unittest.TestCase):
@@ -81,6 +81,13 @@ class ImageIntentTests(unittest.TestCase):
             for text in ('计算 52+78，并联网核实', 'Calculate 52+78 and search the web.',
                          '计算今年的最新汇率', 'Search NVIDIA API documentation.', '介绍西湖'):
                 self.assertFalse(self_contained_calculation(self.body(text, kind), kind))
+
+    def test_only_exact_local_tasks_skip_web_catalogue(self):
+        for kind in ('chat', 'anthropic', 'responses', 'gemini'):
+            for prompt in ('识别文字', '请提取截图中的文字。', 'Transcribe the text in this image.', '你好'):
+                self.assertTrue(skip_optional_search(self.body(prompt, kind), kind))
+            for prompt in ('识别文字并搜索出处', '识别图中商品的最新价格', '你好，查下天气', 'Search for OCR', '再确认一下'):
+                self.assertFalse(skip_optional_search(self.body(prompt, kind), kind))
 
     def test_explicit_client_tool_choice_and_parameters_are_forwarded_unchanged(self):
         body = {'model': 'kimi-k3', 'stream': True, 'reasoning_effort': 'high',

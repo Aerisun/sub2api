@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Portable MCP stdio adapter. Only a caller's site key leaves this process."""
+import base64
 import json
 import os
 import sys
@@ -8,6 +9,26 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, ProxyHandler
+
+
+def transport_headers(message, legacy):
+    params = message.get("params") or {}
+    meta = params.get("_meta") if isinstance(params, dict) else None
+    version = meta.get("io.modelcontextprotocol/protocolVersion") if isinstance(meta, dict) else None
+    if version is None:
+        return {"MCP-Protocol-Version": legacy}
+    method = message.get("method")
+    if any(not isinstance(v, str) or not v.isascii() or not v.isprintable() for v in (method, version)):
+        raise ValueError("Invalid MCP method or version")
+    headers = {"MCP-Protocol-Version": version, "Mcp-Method": method}
+    if method in ("tools/call", "prompts/get", "resources/read"):
+        name = params.get("uri" if method == "resources/read" else "name")
+        if isinstance(name, str):
+            if (not name.isascii() or not name.isprintable() or name.strip() != name
+                    or name.startswith("=?base64?") and name.endswith("?=")):
+                name = "=?base64?" + base64.b64encode(name.encode()).decode() + "?="
+            headers["Mcp-Name"] = name
+    return headers
 
 
 class SameOriginRedirect(HTTPRedirectHandler):
@@ -27,6 +48,7 @@ def main():
     opener = build_opener(ProxyHandler({}) if base.startswith("http://127.0.0.1") else ProxyHandler(), SameOriginRedirect())
     output_lock = threading.Lock()
     slots = threading.BoundedSemaphore(64)
+    legacy = "2025-06-18"
 
     def emit(value):
         with output_lock:
@@ -38,11 +60,19 @@ def main():
                 and params.get('name')=='image_recognition')
 
     def forward(message):
+        nonlocal legacy
         try:
             request = Request(base, data=json.dumps(message).encode(), headers={
                 "Authorization": "Bearer "+key, "Content-Type": "application/json",
-                "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"})
-            with opener.open(request, timeout=190 if recognition(message) else 70) as response:
+                "Accept": "application/json, text/event-stream", **transport_headers(message, legacy)})
+            try:
+                response = opener.open(request, timeout=190 if recognition(message) else 70)
+            except HTTPError as error:
+                if error.code not in (400, 404):
+                    raise
+                # Preserve protocol negotiation and actionable JSON-RPC errors.
+                response = error
+            with response:
                 if response.status != 202:
                     raw = response.read(4*1024*1024+1)
                     if len(raw) > 4*1024*1024:
@@ -50,6 +80,10 @@ def main():
                     result = json.loads(raw)
                     if not isinstance(result, dict) or result.get("jsonrpc") != "2.0" or result.get("id") != message.get("id"):
                         raise ValueError("Invalid MCP response")
+                    if message.get("method") == "initialize" and isinstance(result.get("result"), dict):
+                        negotiated = result["result"].get("protocolVersion")
+                        if negotiated in ("2025-03-26", "2025-06-18", "2025-11-25"):
+                            legacy = negotiated
                     emit(result)
         except (HTTPError, URLError, ValueError, TimeoutError, OSError):
             if isinstance(message, dict) and "id" in message:

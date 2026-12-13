@@ -10,7 +10,7 @@ from image_hub.agent_bridge import Stream, calls, tool_names
 from image_hub.agent_tests import BODIES, GENERATORS, frames, NAME as IMAGE_NAME, RESULT
 from image_hub.server import HubError
 from internal_tools import http_api
-from internal_tools.chat_bridge import ToolExecutor, inject_search, search_eligible
+from internal_tools.chat_bridge import ToolExecutor, inject_search, search_continuation, search_eligible
 from internal_tools.web_search import (FUNCTION_NAME, MODEL, DEFINITION, WebSearchExecutor,
                                        normalize_input, normalize_output, public_url)
 
@@ -19,11 +19,43 @@ RAW = {"output": "Useful extract \ue200cite\ue202turn0search0\ue201", "encrypted
 
 
 class SearchTests(unittest.TestCase):
+    def test_inline_excerpt_is_retained_with_metadata_and_crlf(self):
+        args = normalize_input({"query": "语言版本"})
+        raw = {"output": "异步任务 (https://example.com/docs)\r\n"
+                         "\ue200cite\ue202turn0search0\ue201 [wordlim: 200] Published: 2025; Crawled: today; 首行包含版本号 3.11。\r\n"
+                         "下一行\nMore (https://example.org/more)\n\ue200cite\ue202turn0search1\ue201 更多内容",
+               "results": [{"url": "https://example.com/docs", "snippet": "简短摘要"}]}
+        first, second = normalize_output(raw, args)["sources"]
+        self.assertEqual(first["content"], "首行包含版本号 3.11。\r\n下一行")
+        self.assertEqual(first["published"], "2025")
+        self.assertEqual(first["crawled"], "today")
+        self.assertEqual(second["content"], "更多内容")
+
+    def test_chat_context_is_bounded_without_mutating_ui_sources_or_api_defaults(self):
+        args = normalize_input('{"query":"docs"}', default_length="medium")
+        self.assertEqual(args["response_length"], "medium")
+        self.assertEqual(normalize_input("docs")["response_length"], "long")
+        raw = {"results": [{"title": str(i), "content": "中文"*7000, "snippet": "摘要",
+                            "url": f"https://example.com/{i}"} for i in range(10)]}
+        full = {"status": "completed", "output": normalize_output(raw, args)}
+        original = deepcopy(full)
+        model = search_continuation(full, args)
+        self.assertEqual(full, original)
+        self.assertNotIn("summary", model["output"])
+        sources = model["output"]["sources"]
+        self.assertEqual([s["url"] for s in sources], [s["url"] for s in raw["results"]])
+        self.assertLessEqual(sum(len(s["content"].encode()) for s in sources), 20480)
+        for source in sources:
+            self.assertTrue(source["content"].startswith("摘要\n中文"))
+            self.assertTrue(source["content_truncated"])
+        empty = {"status": "completed", "output": {"summary": "证据", "sources": []}}
+        self.assertEqual(search_continuation(empty, args), empty)
+
     def test_validation_and_native_result_normalization(self):
         args = normalize_input({"queries": [{"query": "  docs  ", "domains": ["Example.COM"]}], "recency_days": 7})
         self.assertEqual(args["queries"], [{"query": "docs", "domains": ["example.com"], "recency_days": 7}])
         self.assertEqual(args["response_length"], "long")
-        self.assertEqual(args["max_results"], 20)
+        self.assertEqual(args["max_results"], 50)
         for invalid in ({}, {"query": "a", "queries": []}, {"query": "a", "recency_days": True}, {"query": "a", "fresh": 1},
                         {"query": "a", "domains": ["http://localhost"]}, {"queries": []}, {"query": "a", "model": "bypass"},
                         {"query": "a", "max_results": 51}, {"q": "a", "query": "b"}, {"query": "a", "response_length": []}):
@@ -38,6 +70,50 @@ class SearchTests(unittest.TestCase):
         for url in ("javascript:a", "https://user:secret@example.com", "http://localhost/a", "http://[::1]/a", "data:text/plain,a", "https://example.com:bad/x", "https://example.com/\nx", "http://127.1/x"):
             self.assertIsNone(public_url(url))
         self.assertEqual(public_url("https://example.com/docs#section"), "https://example.com/docs#section")
+
+    def test_page_operations_are_distinct_live_commands_and_reject_invalid_urls(self):
+        url = "https://example.com/docs"
+        for action, args, native in (("open", [url], [{"ref_id": url}]),
+                                     ("find", [{"url": url, "pattern": "价格"}], [{"ref_id": url, "pattern": "价格"}])):
+            with patch("internal_tools.web_search.request_json", side_effect=[(200, {"data": [{"id": MODEL}]}), (200, RAW)]) as request:
+                result = WebSearchExecutor("sk-user")(normalize_input({action: args}), "test")
+            self.assertEqual(request.call_args_list[1].args[2]["commands"], {action: native, "response_length": "long"})
+            self.assertEqual(result["output"]["metadata"]["operation"], action)
+            self.assertEqual(result["output"]["metadata"]["page_count"], 1)
+        for bad in ({"open": []}, {"find": [url]}, {"open": ["http://localhost"]},
+                    {"open": [url], "query": "x"}, {"open": [url], "domains": ["example.org"]},
+                    {"find": [{"url": url, "pattern": " "}]}, {"open": ["file:///example"]}):
+            with self.subTest(bad=bad), self.assertRaises(HubError):
+                normalize_input(bad)
+
+    def test_coverage_and_domain_controls_apply_before_cap_and_combined_summary(self):
+        raw = {"output": "excluded text", "results": [
+            {"url": "https://example.net/bad", "title": "excluded text"},
+            {"url": "https://docs.example.org/good", "snippet": "one", "published": "2026"},
+            {"url": "https://example.org/other", "content": "two", "crawled": "today"}]}
+        for filters in ({"allowed_domains": ["example.org"]}, {"blocked_domains": ["example.net"]}):
+            args = normalize_input({"query": "term", "filters": filters, "max_results": 2})
+            out = normalize_output(raw, normalize_input(args))
+            self.assertNotIn("excluded text", json.dumps(out))
+            self.assertEqual(out["metadata"]["distinct_domains"], 2)
+            self.assertEqual(out["metadata"]["sources_with_text"], 2)
+            self.assertEqual(out["metadata"]["sources_with_publication_date"], 1)
+            self.assertEqual(out["metadata"]["filtered_sources"], 1)
+        with self.assertRaises(HubError):
+            normalize_input({"query": "x", "domains": ["example.org"], "blocked_domains": ["example.net"]})
+
+    def test_two_queries_for_one_page_keep_both_passages_and_report_coverage_gaps(self):
+        url = "https://example.org/docs"
+        raw = {"results": [{"url": url, "content": passage} for passage in ("added in 3.11", "changed in 3.13", "added in 3.11")]}
+        params = normalize_input({"queries": ["first", "second"], "domains": ["example.org", "missing.org"]})
+        result = normalize_output(raw, params)
+        self.assertEqual(result["metadata"]["missing_domains"], ["missing.org"])
+        self.assertEqual(result["sources"][0]["content"], "added in 3.11\n\nchanged in 3.13")
+        pages = normalize_input({"open": [url, "https://missing.org/docs"]})
+        meta = normalize_output(raw, pages)["metadata"]
+        self.assertEqual(meta["unmatched_page_indices"], [1])
+        with self.assertRaises(HubError):
+            normalize_input({"queries": [{"query": "test", "domains": ["other.org"]}], "domains": ["example.org"]})
 
     def test_easy_input_aliases_and_legacy_fresh_never_disable_live_search(self):
         for args in ("docs", '"docs"', '{"query":"docs"}', {"q": "docs"}, {"queries": ["docs"]}, {"search_query": [{"q": "docs"}]}):

@@ -62,11 +62,20 @@ func chatModelHasNativeVision(model string) bool {
 	}
 	switch name {
 	case "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-astra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra",
-		"claude-opus-4-6-thinking", "claude-sonnet-4-6", "gemini-3.8-flash", "kimi-k3", "deepseek-v4.1-flash",
+		"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra",
+		"claude-opus-4-6-thinking", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2",
+		"gemini-3.8-flash", "gemini-4-neon", "gemini-4-neon-cc-format", "kimi-k3", "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017",
+		"glm-5.3-flash", "minimax-m3.1-flash",
 		"qwen3.8-flash", "qwen3.8-max", "step-5-preview":
 		return true
 	}
 	return false
+}
+
+// Browser-only originals can use the native route without a persistent upload.
+// Keep larger browser batches on the parallel single-image tool path.
+func chatUseNativeVision(model string, current []chatImage) bool {
+	return len(current) <= 4 && chatModelHasNativeVision(model)
 }
 
 type chatImageToolInput struct {

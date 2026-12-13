@@ -167,8 +167,13 @@ func isOpenAIGPT62Model(model string) bool {
 	return normalized == "gpt-6.2-astra" || normalized == "gpt-6.2-sol"
 }
 
+func isOpenAIGPT63AstraModel(model string) bool {
+	return canonicalizeOpenAIModelAliasSpelling(model) == "gpt-6.3-astra"
+}
+
 func isOpenAIGPT6Model(model string) bool {
-	return isOpenAIGPT62Model(model) || isOpenAIGPT6AstraModel(model) || isOpenAIGPT61SolModel(model) || isOpenAIGPT61TerraModel(model) || openai.IsGPT6SolOrLunaModelSpelling(model)
+	return isOpenAIGPT63AstraModel(model) || isOpenAIGPT62Model(model) || isOpenAIGPT6AstraModel(model) ||
+		isOpenAIGPT61SolModel(model) || isOpenAIGPT61TerraModel(model) || openai.IsGPT6SolOrLunaModelSpelling(model)
 }
 
 func isOpenAIGPT61TerraModel(model string) bool {

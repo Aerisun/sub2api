@@ -101,7 +101,9 @@ export function supportsImages(model: string): boolean {
   const entry = Object.entries(catalog).find(([id]) => id.toLowerCase() === name)?.[1];
   return entry && "modalities" in entry ? entry.modalities?.input?.includes("image") ?? false : false;
 }
-export function supportsNativeImages(model: string): boolean {
+// Storage and routing are independent. Verified models can also receive
+// browser-only originals inline without persisting a second copy.
+export function usesStoredImages(model: string): boolean {
   const name = model.toLowerCase().split("/").at(-1) || "";
   return supportsImages(model) && !["nemotron-3.5"].includes(name);
 }

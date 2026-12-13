@@ -15,6 +15,24 @@ from internal_tools import test_vision_quality as quality_fixture
 
 
 class VisionMonitorTests(unittest.TestCase):
+    def test_watch_checks_only_routes_due_for_recovery_or_verification(self):
+        now=[1000]
+        states=[{'id':PRIMARY,'ready':True,'last_success':990},
+                {'id':OMNI,'ready':False,'cooldown':1005}]
+        router=SimpleNamespace(clock=lambda:now[0],active_count=lambda:0,snapshot=lambda:states,probe=Mock())
+        with patch.object(monitor,'recognition_request',side_effect=TimeoutError()), \
+             patch.object(monitor,'RECOGNITION_UPSTREAM_SLOTS',SimpleNamespace(acquire=lambda **_:nullcontext())):
+            monitor.probe_routes(router,'fixture','fixture',due_only=True)
+            router.probe.assert_not_called()
+            now[0]+=10
+            monitor.probe_routes(router,'fixture','fixture',due_only=True)
+            self.assertEqual(router.probe.call_args.args[0],OMNI)
+            states[1].update(ready=True,last_success=1550)
+            now[0]=1600
+            monitor.probe_routes(router,'fixture','fixture',due_only=True)
+            self.assertEqual(router.probe.call_count,2)
+            self.assertEqual(router.probe.call_args.args[0],PRIMARY)
+
     def check(self,ready):
         good=quality_fixture.VisionQualityTests();good.setUp()
         router=SimpleNamespace(active_count=lambda:1,snapshot=lambda:[{'id':PRIMARY,'ready':ready}],probe=Mock())

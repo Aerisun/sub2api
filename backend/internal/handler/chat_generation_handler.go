@@ -153,9 +153,13 @@ func (h *ChatHistoryHandler) Generate(c *gin.Context) {
 		return
 	}
 	currentImages := item.Messages[len(item.Messages)-2].Images
-	if chatModelHasNativeVision(item.Model) && len(currentImages) > 4 {
-		response.BadRequest(c, "当前模型每次最多上传 4 张新图片")
-		return
+	if len(currentImages) > 4 && chatModelHasNativeVision(item.Model) {
+		for _, image := range currentImages {
+			if image.ClientID == "" {
+				response.BadRequest(c, "当前模型每次最多上传 4 张新图片")
+				return
+			}
+		}
 	}
 	if err = validateChatImageInputs(append(append([]chatImage{}, currentImages...), selectedImages...), body.ImageInputs); err != nil {
 		response.BadRequest(c, err.Error())
@@ -312,7 +316,8 @@ func (h *ChatHistoryHandler) modelStream(ctx context.Context, uid int64, item ch
 	messages := make([]map[string]any, 0, len(item.Messages)-1)
 	imageURLs := make(map[string]string)
 	recognizedImages := chatRecognizedImages(item.Messages[:len(item.Messages)-1])
-	nativeVision := chatModelHasNativeVision(item.Model)
+	currentUser := item.Messages[len(item.Messages)-2]
+	nativeVision := chatUseNativeVision(item.Model, currentUser.Images)
 	references := chatHistoricalImageReferences(item.Messages)
 	if nativeVision {
 		needsBrowser := false
@@ -330,7 +335,6 @@ func (h *ChatHistoryHandler) modelStream(ctx context.Context, uid int64, item ch
 	for _, reference := range references {
 		referenceNames[chatImageKey(reference.Image)] = reference.ID
 	}
-	currentUser := item.Messages[len(item.Messages)-2]
 	toolImages := []chatImage(nil)
 	if !nativeVision {
 		toolImages = currentUser.Images
@@ -517,10 +521,12 @@ loop:
 					imageRequest = nil
 				}
 			}
+			var toolUpdate []service.InternalToolEvent
 			if delta.Tool != nil {
 				delta.Tool.ContentOffset = utf8.RuneCountInString(content)
 				delta.Tool.ReasoningOffset = utf8.RuneCountInString(reasoning)
 				tools = applyChatToolEvent(tools, *delta.Tool)
+				toolUpdate = tools
 			}
 			if len(content)+len(reasoning)+len(delta.Content)+len(delta.Reasoning) > 8*1024*1024 {
 				status = "failed"
@@ -534,7 +540,7 @@ loop:
 			content, reasoning = contentBuffer.String(), reasoningBuffer.String()
 			dirty = true
 			if delta.Tool != nil || delta.ImageRequest != nil || delta.Content != "" || delta.Reasoning != "" {
-				live.publish(content, reasoning, tools, imageRequest)
+				live.publish(content, reasoning, toolUpdate, imageRequest)
 			}
 			if delta.Err != nil {
 				status = "failed"
@@ -646,6 +652,7 @@ func (h *ChatHistoryHandler) GenerationEvents(c *gin.Context) {
 	liveVersion := uint64(0)
 	contentCursor := newChatStreamCursor(contentOffset)
 	reasoningCursor := newChatStreamCursor(reasoningOffset)
+	var toolCursor chatToolCursor
 	lastEvent := time.Now()
 	nextLeaseCheck := time.Time{}
 	for {
@@ -677,16 +684,24 @@ func (h *ChatHistoryHandler) GenerationEvents(c *gin.Context) {
 			toolChanged = changed
 			content = contentCursor.suffix(snapshot.content)
 			reasoning = reasoningCursor.suffix(snapshot.reasoning)
-			tools = mustChatJSON(snapshot.tools)
+			tools = nil
+			if toolCursor.changed(live, snapshot) {
+				tools = mustChatJSON(snapshot.tools)
+			}
 			liveVersion = snapshot.version
 			// In-process deltas wake the reader. Poll only for ownership, deletion
 			// and externally changed status, rather than for every token.
 			ticker.Reset(2 * time.Second)
 		} else {
+			toolCursor = chatToolCursor{}
 			ticker.Reset(350 * time.Millisecond)
 		}
 		if g.Sequence != sequence || liveVersion != previousLiveVersion || content != "" || reasoning != "" {
-			data := mustChatJSON(gin.H{"generation": g, "content": content, "reasoning": reasoning, "tools": json.RawMessage(tools), "imageRequest": imageRequest})
+			frame := gin.H{"generation": g, "content": content, "reasoning": reasoning, "imageRequest": imageRequest}
+			if tools != nil {
+				frame["tools"] = json.RawMessage(tools)
+			}
+			data := mustChatJSON(frame)
 			if _, err = fmt.Fprintf(c.Writer, "data: %s\n\n", data); err != nil {
 				return
 			}
@@ -740,7 +755,11 @@ func (h *ChatHistoryHandler) GenerationEvents(c *gin.Context) {
 				content = contentCursor.suffix(snapshot.content)
 				reasoning = reasoningCursor.suffix(snapshot.reasoning)
 				contentOffset, reasoningOffset = contentCursor.runes, reasoningCursor.runes
-				data := mustChatJSON(gin.H{"generation": g, "content": content, "reasoning": reasoning, "tools": snapshot.tools, "imageRequest": snapshot.imageRequest})
+				frame := gin.H{"generation": g, "content": content, "reasoning": reasoning, "imageRequest": snapshot.imageRequest}
+				if toolCursor.changed(live, snapshot) {
+					frame["tools"] = snapshot.tools
+				}
+				data := mustChatJSON(frame)
 				if _, err = fmt.Fprintf(c.Writer, "data: %s\n\n", data); err != nil {
 					return
 				}

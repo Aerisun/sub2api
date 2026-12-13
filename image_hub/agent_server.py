@@ -22,7 +22,7 @@ from image_hub.model_access import ImageAccessCache
 from image_hub.gateway_transport import GatewayTransport
 from image_hub.client_disconnect import ClientDisconnectMonitor
 from image_hub.response_latency import ResponseLatency, record as record_response_latency
-from image_hub.image_intent import self_contained_calculation, wants_image_generation
+from image_hub.image_intent import skip_optional_search, wants_image_generation
 from internal_tools import http_api
 from internal_tools.anthropic_search import native_search_tool, search_message, stream_search_message
 from internal_tools.chat_bridge import ToolExecutor, inject_search, search_eligible
@@ -255,7 +255,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, message)
             try:
                 allowed = eligible(body, kind, self.path) and wants_image_generation(body, kind)
-                search_allowed = search_eligible(body, kind, self.path) and not self_contained_calculation(body, kind)
+                search_allowed = search_eligible(body, kind, self.path) and not skip_optional_search(body, kind)
             except (ValueError, TypeError, AttributeError, KeyError):
                 allowed = search_allowed = False
             if os.environ.get("AGENT_IMAGE_BRIDGE_ENABLED", "1") == "0":

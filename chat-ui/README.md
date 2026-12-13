@@ -96,10 +96,10 @@ PromptInput also has an optional `resetOnSubmit` setting (default true). This
 controlled composer disables native form resets and clears text in its submit
 handler, so Radix model and reasoning controls retain their current selections.
 
-The selector now contains only concrete tiers. Previously saved `default` values
-are resolved to explicit request settings: Qwen xhigh and the current
-gateway's low tier for Kimi, DeepSeek and Nemotron. The resolved value is
-both displayed and submitted; existing concrete user choices remain unchanged.
+New browser chats and previously saved `default` values use low reasoning
+for Codex, Qwen, Kimi, DeepSeek and Nemotron Ultra. Lightning defaults to Off.
+The composer displays the tier sent with the request and preserves explicit
+user choices. Fast remains opt-in.
 
 Image messages support PNG/JPEG/WebP (up to 4 images, 5 MiB each), file selection,
 clipboard paste and drag/drop. Vercel AI Elements owns attachment handling; requests
@@ -164,18 +164,16 @@ new messages or a deleted conversation. The server retains its short atomic job
 acceptance transaction to preserve reload recovery and billing idempotency.
 
 
-2026-10-20 server-tool updates: `Nemotron-3.5` capability lookup is case-insensitive.
-Only current-turn images are forwarded; previous previews remain in history and
-completed vision tool output is reused as text context. Recognition tools stream
-inside the controlled thinking panel, fold when complete, and fold together when
-reasoning ends. Generation shows actual task transitions and real result links.
-Only text models configured for an auxiliary vision account invoke recognition;
-native image models are not intercepted. Cloud history persists separate tool
-snapshots while an authenticated in-memory broadcast avoids waiting for storage
-checkpoints. The vendored ReasoningContent accepts React nodes so tool cards can
-share its existing collapse behavior; string children still use MarkdownBody.
+The gateway selects native vision independently of where the browser stores
+the original. Verified models can read up to four new images in one model
+request. Larger browser-local batches use the recognition tool. Text follow-ups
+reuse prior descriptions and load old images only when requested. A search or
+recognition without reasoning has a single status card. Search cards show the
+source coverage, the retrieval time and any reported gaps. Each SSE subscription
+receives the current tool list, then receives changes to it. Text-only deltas
+retain the previous list. Resuming after a disconnect restores the full list.
 
-Recognition and generation share compact rows within the thinking panel. Real
+When reasoning is present, tool calls share compact rows in the thinking panel. Real
 generation uses AI Elements Shimmer with an indeterminate preview, including image
 download time, and honors reduced motion. Generated previews use a 420 px desktop /
 340 px mobile maximum width with rounded corners. Accompanying text is ordinary

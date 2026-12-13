@@ -23,17 +23,19 @@ test("GPT-6.2 uses the selected Ultrafast tier with its own reasoning effort", (
     assert.deepEqual(chatParams(model, "max", "fast"), {reasoning_effort:"max",service_tier:"fast"});
   }
   assert.deepEqual(chatParams("gpt-6.1-sol", "low", "ultrafast"), {reasoning_effort:"low"});
+  assert.deepEqual(chatParams("gpt-6.3-astra", "high", "ultrafast"), {reasoning_effort:"high"});
+  assert.deepEqual(chatParams("gpt-6.3-astra", "max", "fast"), {reasoning_effort:"max",service_tier:"fast"});
 });
 test("Codex chat preserves every supported effort and refuses unsupported Off", () => {
-  for (const model of ["gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]) {
-    assert.equal(validEffort(model, undefined), model === "gpt-6.1-terra" ? "low" : "medium");
+  for (const model of ["gpt-6.3-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]) {
+    assert.equal(validEffort(model, undefined), "low");
     assert.equal(modelProfile(model).brand, "OpenAI");
     for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
       assert.deepEqual(reasoningParams(model, effort), {reasoning_effort: effort});
     }
-    const alwaysThinking = ["gpt-6.1-sol", "gpt-6-astra"].includes(model);
+    const alwaysThinking = ["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6-astra"].includes(model);
     assert.equal(modelProfile(model).efforts.includes("none"), !alwaysThinking);
-    assert.deepEqual(reasoningParams(model, "none"), {reasoning_effort: alwaysThinking ? "medium" : "none"});
+    assert.deepEqual(reasoningParams(model, "none"), {reasoning_effort: alwaysThinking ? "low" : "none"});
   }
 });
 test("Gemini web uses standard or extended thinking without forcing low to extended", () => {
@@ -109,7 +111,8 @@ test("off and on reach the correct provider controls", () => {
 test("switching models cannot carry an unsupported effort into requests", () => {
   assert.deepEqual(reasoningParams("qwen3.8-max", "max"), {reasoning_effort:"xhigh",enable_thinking:true});
   assert.deepEqual(reasoningParams("unknown-model", "high"), {});
-  assert.deepEqual(reasoningParams("qwen3.8-max", "default"), {reasoning_effort:"xhigh",enable_thinking:true});
+  assert.deepEqual(reasoningParams("qwen3.8-max", "default"), {reasoning_effort:"low",enable_thinking:true});
+  assert.deepEqual(chatParams("qwen3.8-flash", "xhigh"), {reasoning_effort:"xhigh",enable_thinking:true});
 });
 
 test('new NVIDIA routes expose only verified controls', () => {
@@ -120,7 +123,7 @@ test('new NVIDIA routes expose only verified controls', () => {
 });
 
 test('legacy defaults resolve to the exact tier displayed and sent', () => {
- for (const [model, tier] of [['qwen3.8-flash','xhigh'], ['kimi-k3','low'], ['deepseek-v4.1-flash','low']]) {
+ for (const [model, tier] of [['qwen3.8-flash','low'], ['kimi-k3','low'], ['deepseek-v4.1-flash','low']]) {
   assert.equal(validEffort(model, 'default'), tier);
   assert.equal(reasoningParams(model, 'default').reasoning_effort, tier);
   assert.ok(!modelProfile(model).efforts.includes('default'));

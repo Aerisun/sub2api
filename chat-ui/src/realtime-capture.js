@@ -84,7 +84,7 @@ class RealtimePlayback extends AudioWorkletProcessor {
     this.queuedSamples = 0;
     this.position = 0;
     this.step = pcmRate / sampleRate;
-    this.targetSeconds = 0.36;
+    this.targetSeconds = 0.24;
     this.adjustDebt = 0;
     this.expanded = 0;
     this.compressed = 0;
@@ -110,8 +110,9 @@ class RealtimePlayback extends AudioWorkletProcessor {
         // A small deadband leaves healthy speech untouched. Catch up gently
         // when network packets arrive together after a delay.
         let ratio = 1;
-        if (this.started && ahead < 0.36) ratio += Math.min(0.40, (0.36 - ahead) * 2);
-        if (this.started && ahead > 0.48) ratio -= Math.min(0.14, (ahead - 0.48) * 0.7);
+        const target = this.targetSeconds;
+        if (this.started && ahead < target - 0.06) ratio += Math.min(0.40, (target - ahead) * 2);
+        if (this.started && ahead > target + 0.12) ratio -= Math.min(0.14, (ahead - target - 0.12) * 0.7);
         for (let offset = 0; offset < chunk.length; offset += 480) {
           const slice = chunk.subarray(offset, offset + 480);
           this.adjustDebt += (ratio - 1) * slice.length;
@@ -170,7 +171,7 @@ class RealtimePlayback extends AudioWorkletProcessor {
       this.emptyFrames = this.gapFrames = this.underruns = 0;
       // Use the arrival clock relative to the PCM clock. Several small stalls
       // can accumulate even when individual packets remain close together.
-      this.targetSeconds = Math.min(0.40, Math.max(0.20, this.targetSeconds - 0.06, this.maxLag + 0.04));
+      this.targetSeconds = Math.min(0.52, Math.max(0.20, this.targetSeconds - 0.06, this.maxLag + 0.06));
       this.adjustDebt = this.expanded = this.compressed = 0;
       this.firstArrival = null;
       this.received = this.maxLag = 0;

@@ -58,8 +58,8 @@ export function modelProfile(model: string = ""): ModelProfile {
       efforts: ["low", "medium", "high", "auto"],
       alwaysThinking: true,
     };
-  if (/^gpt-(6(?:\.1)?-(?:astra|sol|luna)|6\.2-(?:astra|sol)|6\.1-terra|5\.6-(?:sol|terra|luna))(?:-|$)/.test(name)) {
-    const alwaysThinking = /^gpt-(6-astra|6\.1-sol|6\.2-(?:astra|sol))(?:-|$)/.test(name);
+  if (/^gpt-(6(?:\.1)?-(?:astra|sol|luna)|6\.2-(?:astra|sol)|6\.3-astra|6\.1-terra|5\.6-(?:sol|terra|luna))(?:-|$)/.test(name)) {
+    const alwaysThinking = /^gpt-(6-astra|6\.1-sol|6\.2-(?:astra|sol)|6\.3-astra)(?:-|$)/.test(name);
     return {
       brand: "OpenAI", mark: "O", color: "openai", family: "codex",
       efforts: [...(alwaysThinking ? [] : ["none" as Effort]), "low", "medium", "high", "xhigh", "max"],
@@ -128,16 +128,16 @@ export function validEffort(model: string, value: string | undefined): Effort {
   const profile = modelProfile(model);
   if (profile.efforts.includes(value as Effort)) return value as Effort;
   if (profile.family === "gemini" && (value === "xhigh" || value === "max")) return "high";
+  if (profile.family === "qwen" && value === "max") return "xhigh";
   // Resolve legacy/default selections to an explicit supported tier. The UI
   // displays this same value and the request always sends it.
   const initial: Partial<Record<ModelProfile["family"], Effort>> = {
-    codex: "medium", claude: "low", gemini: "low",
-    qwen: "xhigh", kimi: "low",
+    codex: "low", claude: "low", gemini: "low",
+    qwen: "low", kimi: "low",
     deepseek: "low", nemotron: "low", "gemini-web": "low",
   };
   const name = model.toLowerCase().split("/").at(-1);
   if (name === "nemotron-3.5-lightning" || name === "nemotron-3.5-lightning-30b-a3b") return "none";
-  if (name === "gpt-6.1-terra" || name === "gpt-6.2-astra" || name === "gpt-6.2-sol") return "low";
   return initial[profile.family] || "default";
 }
 export function reasoningParams(

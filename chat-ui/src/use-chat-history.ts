@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { loadHistory, saveHistory } from "./history";
 import { readGenerationStream } from "./generation-stream";
 import { historyRequest } from "./history-api";
-import { persistImages, persistRecognitionImages, supportsNativeImages, supplyGenerationImages } from "./images";
+import { persistImages, persistRecognitionImages, usesStoredImages, supplyGenerationImages } from "./images";
 import type { Chat } from "./chat-types";
 
 // Cached text appears first. The manifest contains no message bodies or image bytes.
@@ -108,7 +108,7 @@ export function useChatHistory(key: string, userID: number, preparing: ReadonlyS
         saveRequests.current.set(snapshot.id,controller);
         setStatus("正在保存…");
         try {
-          const messages = supportsNativeImages(snapshot.model)
+          const messages = usesStoredImages(snapshot.model)
             ? await persistImages(snapshot.messages)
             : await persistRecognitionImages(snapshot.messages, true);
           if(controller.signal.aborted || foreground.current.has(snapshot.id))continue;

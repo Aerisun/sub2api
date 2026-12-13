@@ -50,6 +50,15 @@ function replay(arrivals, rate = 48000, sample) {
   return { played: played.slice(first, last + 1), events, first };
 }
 
+test("60 ms bridge packets start promptly and keep their duration on stable links", () => {
+  const arrivals = Array.from({ length: 150 }, (_, i) => Math.floor(i / 3) * 60);
+  const { first, events } = replay(arrivals);
+  assert(first / 48000 <= 0.25);
+  const stats = events.at(-1);
+  assert.equal(stats.gapFrames, 0);
+  assert.equal(stats.expandedSamples + stats.compressedSamples, 0);
+});
+
 test("20 ms speech packets stay continuous through 120 ms of arrival jitter", () => {
   const arrivals = Array.from({ length: 50 }, (_, i) => i * 20);
   for (let i = 20; i < 26; i++) arrivals[i] = 520;

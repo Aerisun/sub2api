@@ -83,9 +83,10 @@ func TestChatLiveDoesNotExposeAnotherAccountSnapshot(t *testing.T) {
 }
 
 type liveTestFrame struct {
-	Generation chatGeneration `json:"generation"`
-	Content    string         `json:"content"`
-	Reasoning  string         `json:"reasoning"`
+	Generation chatGeneration              `json:"generation"`
+	Content    string                      `json:"content"`
+	Reasoning  string                      `json:"reasoning"`
+	Tools      []service.InternalToolEvent `json:"tools"`
 }
 
 func nextLiveFrame(t *testing.T, frames <-chan liveTestFrame) liveTestFrame {
@@ -142,16 +143,23 @@ func TestChatLiveSSEStreamsBeforeCheckpointAndFinishesImmediately(t *testing.T) 
 	}()
 	require.Equal(t, "running", nextLiveFrame(t, frames).Generation.Status)
 	started := time.Now()
-	live.publish("你好🌟", "先思考", nil)
+	live.publish("你好🌟", "先思考", []service.InternalToolEvent{{ID: "web", Name: "web_search", Status: "running"}})
 	first := nextLiveFrame(t, frames)
 	firstDelay := time.Since(started)
 	require.Equal(t, "你好🌟", first.Content)
 	require.Equal(t, "先思考", first.Reasoning)
+	require.Len(t, first.Tools, 1)
+	require.Equal(t, "running", first.Tools[0].Status)
 	require.Less(t, firstDelay, 100*time.Millisecond)
+	live.publish("你好🌟", "先思考", []service.InternalToolEvent{{ID: "web", Name: "web_search", Status: "completed", Output: "网页正文"}})
+	progress := nextLiveFrame(t, frames)
+	require.Len(t, progress.Tools, 1)
+	require.Equal(t, "网页正文", progress.Tools[0].Output)
 	live.publish("你好🌟，世界🚀", "先思考再回答", nil)
 	next := nextLiveFrame(t, frames)
 	require.Equal(t, "，世界🚀", next.Content)
 	require.Equal(t, "再回答", next.Reasoning)
+	require.Nil(t, next.Tools, "do not resend a completed search on each text delta")
 	finished := time.Now()
 	h.liveTools.Delete("42:" + job)
 	live.finish()
@@ -170,6 +178,7 @@ func TestChatLiveSSEReconnectsAtUnicodeOffsets(t *testing.T) {
 	mock.ExpectQuery("SELECT g.id,g.status").WithArgs(int64(42), job, 3, 2).WillReturnRows(sqlmock.NewRows([]string{"id", "status", "sequence", "error", "content", "reasoning", "tools"}).AddRow(job, "running", 0, "", "", "", "[]"))
 	h := &ChatHistoryHandler{db: db}
 	live := newChatToolLive()
+	live.publish("", "", []service.InternalToolEvent{{ID: "web", Name: "web_search", Status: "completed", Output: "重连后保留来源"}})
 	live.publish("你🌟好！", "想清楚", nil)
 	h.liveTools.Store("42:"+job, live)
 	c, w := historyTestContext("GET", fmt.Sprintf("/generations/%s/events?content_offset=2&reasoning_offset=1", job), "")
@@ -180,6 +189,7 @@ func TestChatLiveSSEReconnectsAtUnicodeOffsets(t *testing.T) {
 	h.GenerationEvents(c)
 	require.Contains(t, w.Body.String(), `"content":"好！"`)
 	require.Contains(t, w.Body.String(), `"reasoning":"清楚"`)
+	require.Contains(t, w.Body.String(), "重连后保留来源")
 	require.NotContains(t, w.Body.String(), "你🌟")
 	require.NoError(t, mock.ExpectationsWereMet())
 }

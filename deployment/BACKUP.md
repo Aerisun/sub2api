@@ -1,5 +1,22 @@
 # 缤纷云备份与恢复
 
+## 现用 Compose 部署
+
+当前恢复实例由 `sub2api-compose-backup.service` 使用 `ops.compose_backup` 写入 `backups/recovery/`。此处的 `.tar.gz` **未加密**，包含数据库、Redis、模型池凭据和私有部署配置。仅在受限目录中保存，恢复前核对同名 `.sha256`，保留原 `compose.env` 以正常读取监控配置。
+
+在新的恢复主机上，恢复数据库、Redis、私有文件和运行镜像后，从项目根目录按下列顺序初始化共享语音套接字及识图监测。使用同一份 Compose 配置启动其余服务。
+
+```bash
+compose=(docker compose --env-file deployment/private/recovery/compose.env -f deploy/docker-compose.local.yml -f deployment/private/recovery/compose.yaml)
+"${compose[@]}" build realtime-bridge
+"${compose[@]}" up -d --wait egress nvidia-pool realtime-bridge vision-monitor
+"${compose[@]}" up -d --wait
+```
+
+网关挂载 `realtime-socket` 只读卷。语音桥写入 `/run/sub2api-realtime/bridge.sock`，两个容器使用相同的应用 UID。识图监测每 10 秒检查待恢复路由，最近 10 分钟成功的路由跳过探测。恢复验收需检查语音收发、中文识图和渠道监测的新记录。
+
+## 历史 age 加密快照
+
 备份使用系统设置中已经配置的缤纷云 S3，配置来源为数据库 `settings.backup_s3_config`。不更换桶、访问身份或现有数据库定时备份策略，不把备份或实际配置上传 GitHub。
 
 ## 两类恢复资料

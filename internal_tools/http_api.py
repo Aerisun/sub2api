@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 from image_hub.server import HubError
 from internal_tools.errors import ToolError, error_details, invalid
-from internal_tools import registry
+from internal_tools import mcp_protocol, registry
 from internal_tools.streaming_http import ToolHTTPStream
 
 
@@ -49,6 +49,7 @@ def dispatch(handler, gateway, body=None):
     path = urlsplit(handler.path).path
     key = credential(handler)
     mcp = path.endswith("/mcp")
+    modern = False
     stream = None
     try:
         headers = client_headers(handler)
@@ -64,25 +65,30 @@ def dispatch(handler, gateway, body=None):
             raise invalid("工具请求必须是 JSON 对象")
         if mcp:
             method = body.get("method")
+            modern, problem = mcp_protocol.validate(body, handler.headers)
+            if problem:
+                return reply(handler, 400, {"jsonrpc": "2.0", "id": body.get("id"), "error": problem})
             if "id" not in body:
                 return reply(handler, 202)
-            if method == "initialize":
-                result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                          "serverInfo": {"name": "aerisun-internal-tools", "version": "1.0.0"}}
+            if method == "server/discover":
+                result = mcp_protocol.discovery()
+            elif method == "initialize" and not modern:
+                result = mcp_protocol.initialize(body.get("params", {}))
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
                 result = {"tools": definitions}
             elif method == "tools/call":
                 params = body.get("params") or {}
-                if not isinstance(params, dict) or params.get("name") not in registry.NAMES:
+                if not isinstance(params.get("name"), str) or params["name"] not in registry.NAMES:
                     return reply(handler, 200, {"jsonrpc": "2.0", "id": body["id"], "error": {"code": -32602, "message": "Unknown tool or invalid parameters"}})
                 value = registry.execute(params["name"],params.get("arguments"), "tool_"+secrets.token_hex(12),key,gateway,headers,handler.headers.get("Idempotency-Key"))
-                result = {"content": [{"type": "text", "text": json.dumps(value["output"], ensure_ascii=False)}],
+                text = value if modern else value["output"]
+                result = {"content": [{"type": "text", "text": json.dumps(text, ensure_ascii=False, separators=(",", ":"))}],
                           "structuredContent": value, "isError": value.get("status") in ("failed","interrupted")}
             else:
-                return reply(handler, 200, {"jsonrpc": "2.0", "id": body["id"], "error": {"code": -32601, "message": "Method not found"}})
-            return reply(handler, 200, {"jsonrpc": "2.0", "id": body["id"], "result": result})
+                return reply(handler, 404 if modern else 200, {"jsonrpc": "2.0", "id": body["id"], "error": {"code": -32601, "message": "Method not found"}})
+            return reply(handler, 200, mcp_protocol.envelope(body, result, modern))
         if path.endswith("/call"):
             if body.get("name") not in registry.NAMES:
                 raise ToolError(400, "未知的内部工具；支持 image_generation、image_recognition、web_search", "unknown_tool", param="name")
@@ -108,9 +114,11 @@ def dispatch(handler, gateway, body=None):
             stream.emit("error",{"error":{"type":"tool_error",**error_details(error)}})
             return
         if mcp and isinstance(body, dict) and body.get("jsonrpc") == "2.0" and "id" in body and error.status not in (401, 403):
-            return reply(handler, 200, {"jsonrpc": "2.0", "id": body["id"], "result": {
-                "isError": True, "content": [{"type": "text", "text": json.dumps(error_details(error), ensure_ascii=False)}],
-                "structuredContent": {"name": (body.get("params") or {}).get("name","unknown") if isinstance(body.get("params"),dict) else "unknown", "status": "failed", "error": error_details(error)}}})
+            failure = {"name": (body.get("params") or {}).get("name","unknown") if isinstance(body.get("params"),dict) else "unknown",
+                       "status": "failed", "error": error_details(error)}
+            return reply(handler, 200, mcp_protocol.envelope(body, {
+                "isError": True, "content": [{"type": "text", "text": json.dumps(failure if modern else failure["error"], ensure_ascii=False)}],
+                "structuredContent": failure}, modern))
         return reply(handler, error.status, {"error": {"type": "tool_error", **error_details(error)}},
                      {"WWW-Authenticate": "Bearer"} if error.status == 401 else {"Retry-After": "1"} if error.status == 429 else None)
     finally:

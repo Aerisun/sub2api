@@ -1,4 +1,5 @@
 """Validate private NVIDIA image routes periodically without customer credentials."""
+import argparse
 import base64
 import json
 import time
@@ -34,7 +35,7 @@ def wait_ready(deadline,clock=time.monotonic):
     raise TimeoutError('NVIDIA pool did not become ready within the probe budget')
 
 
-def probe_routes(router,key,image,deadline=None,clock=time.monotonic):
+def probe_routes(router,key,image,deadline=None,clock=time.monotonic,*,due_only=False):
     deadline=clock()+32 if deadline is None else deadline
     states={row['id']:row for row in router.snapshot()}
     def one(model):
@@ -42,6 +43,14 @@ def probe_routes(router,key,image,deadline=None,clock=time.monotonic):
         if remaining<8:
             return {'model':model,'ready':None,'reason':'probe_budget_exhausted','first_text_ms':None,'total_ms':0}
         state=next((row for row in router.snapshot() if row['id']==model),{})
+        if due_only:
+            # A known-good route needs only an occasional quality check.
+            # An offline one must be rechecked even if no requests arrive.
+            now=router.clock()
+            if state.get('ready') and now-state.get('last_success',0)<600:
+                return {'model':model,'ready':None,'reason':'recent_success'}
+            if not state.get('ready') and state.get('cooldown',0)>now:
+                return {'model':model,'ready':None,'reason':'cooldown'}
         # Healthy routes need no extra probe during customer work. An
         # unavailable primary must still be able to recover while customers
         # use the configured backup; otherwise continuous load can pin it off.
@@ -76,12 +85,22 @@ def probe_routes(router,key,image,deadline=None,clock=time.monotonic):
     return [one(model['id']) for _,model in probes]
 
 
-def main():
+def main(*,due_only=False):
     start=time.monotonic();deadline=start+32
     wait_ready(min(deadline,start+5))
     router=VisionRouter();key=(ROOT/'secrets/nvidia/internal_key.txt').read_text().strip()
     image='data:image/png;base64,'+base64.b64encode((ROOT/'nvidia_pool/fixtures/vision-quality.png').read_bytes()).decode()
-    rows=probe_routes(router,key,image,deadline)
-    print(json.dumps({'event':'nvidia_vision_health','checks':rows},ensure_ascii=False),flush=True)
+    rows=probe_routes(router,key,image,deadline,due_only=due_only)
+    if not due_only or any(row['reason'] not in ('recent_success','cooldown') for row in rows):
+        print(json.dumps({'event':'nvidia_vision_health','checks':rows},ensure_ascii=False),flush=True)
 
-if __name__=='__main__':main()
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--watch',action='store_true',help='Periodically recheck unavailable or stale routes.')
+    args=parser.parse_args()
+    if args.watch:
+        while True:
+            main(due_only=True)
+            time.sleep(10)
+    else:
+        main()

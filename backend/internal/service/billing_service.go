@@ -532,8 +532,9 @@ func (s *BillingService) initFallbackPricing() {
 		SupportsCacheBreakdown:     false,
 	}
 
-	s.fallbackPrices["gpt-6.2-astra"] = openAIGPT62FallbackPricing(8e-6)
-	s.fallbackPrices["gpt-6.2-sol"] = openAIGPT62FallbackPricing(2e-6)
+	s.fallbackPrices["gpt-6.3-astra"] = openAIGPT6StandardFallbackPricing(8e-6)
+	s.fallbackPrices["gpt-6.2-astra"] = openAIGPT6StandardFallbackPricing(8e-6)
+	s.fallbackPrices["gpt-6.2-sol"] = openAIGPT6StandardFallbackPricing(2e-6)
 
 	s.fallbackPrices["gpt-6-astra"] = &ModelPricing{
 		InputPricePerToken:                 10e-6,
@@ -1153,7 +1154,7 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	// OpenAI（GPT-5 / Codex 族）：仅匹配已知型号，避免未知 OpenAI 型号误计价。
 	if normalized := normalizeKnownOpenAICodexModel(modelLower); normalized != "" {
 		switch normalized {
-		case "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol":
+		case "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra":
 			return s.fallbackPrices[normalized]
 		case "gpt-6-astra":
 			return s.fallbackPrices["gpt-6-astra"]
@@ -1836,7 +1837,8 @@ func (s *BillingService) applyModelSpecificPricingPolicyEx(model string, pricing
 		return &cloned
 	}
 	normalized := normalizeKnownOpenAICodexModel(model)
-	usesCacheWritePremium := isOpenAIGPT56Model(normalized) || openai.IsGPT6SolOrLunaModelSpelling(normalized)
+	usesCacheWritePremium := isOpenAIGPT63AstraModel(normalized) || isOpenAIGPT56Model(normalized) ||
+		openai.IsGPT6SolOrLunaModelSpelling(normalized)
 	needsCacheCreationPolicy := usesCacheWritePremium && !pricing.CacheCreationPriceExplicit && (pricing.CacheCreationPricePerToken <= 0 ||
 		(pricing.InputPricePerTokenPriority > 0 && pricing.CacheCreationPricePerTokenPriority <= 0))
 	fastRatio := openAIModelFastPricingRatio(normalized)
@@ -1870,7 +1872,7 @@ func (s *BillingService) applyModelSpecificPricingPolicyEx(model string, pricing
 	return &cloned
 }
 
-func openAIGPT62FallbackPricing(input float64) *ModelPricing {
+func openAIGPT6StandardFallbackPricing(input float64) *ModelPricing {
 	return pricingWithPriorityMultiplier(&ModelPricing{
 		InputPricePerToken:          input,
 		OutputPricePerToken:         input * 5,
@@ -1887,7 +1889,7 @@ func openAIGPT62FallbackPricing(input float64) *ModelPricing {
 // 档的模型（如 gpt-5.5-pro、gpt-5.4-mini/nano）返回 0。
 func openAIModelFastPricingRatio(normalized string) float64 {
 	switch normalized {
-	case "gpt-5.4", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra":
+	case "gpt-5.4", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.3-astra":
 		return 2.0
 	case "gpt-5.5":
 		return 2.5

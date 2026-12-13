@@ -13,6 +13,33 @@ BODY = {
 
 
 class ClaudeSearchTests(unittest.TestCase):
+    def test_new_direct_search_tools_and_path_filters(self):
+        for version in ('web_search_20260209', 'web_search_20260318'):
+            tool = {'name': 'web_search', 'type': version, 'allowed_domains': ['example.org/*/docs']}
+            self.assertIsNone(native_search_tool({**BODY, 'tools': [tool]}))
+            tool['allowed_callers'] = ['direct']
+            self.assertEqual(tool, native_search_tool({**BODY, 'tools': [tool]}))
+            def search(args, call_id):
+                self.assertEqual(args['domains'], ['example.org'])
+                return {'usage': {'search_calls': 1}, 'output': {'sources': [
+                    {'url': 'https://example.org/en/notdocs', 'title': 'Other', 'snippet': 'other'},
+                    {'url': 'https://docs.example.org/zh/docs/faq', 'title': 'Docs', 'snippet': 'answer'}]}}
+            message = search_message(BODY, tool, search)
+            self.assertIn('answer', message['content'][2]['text'])
+            self.assertNotIn('notdocs', message['content'][2]['text'])
+
+    def test_blocked_sources_are_removed_before_limiting_and_excerpt_survives(self):
+        tool = {**native_search_tool(BODY), 'blocked_domains': ['example.com']}
+        def search(args, call_id):
+            sources = [{'url': 'https://sub.example.com/'+str(i), 'domain': 'sub.example.com'} for i in range(10)]
+            sources.append({'url':'https://docs.example.org', 'domain':'docs.example.org',
+                            'title':'Docs', 'snippet':'Short', 'content':'The answer is in the extract.'})
+            return {'usage':{'search_calls':1}, 'output':{'sources':sources[:args['max_results']]}}
+        message = search_message(BODY, tool, search)
+        self.assertEqual(len(message['content'][1]['content']), 1)
+        self.assertIn('in the extract', message['content'][2]['text'])
+        self.assertNotIn('sub.example.com', message['content'][2]['text'])
+
     def test_native_request_preserves_anthropic_results_and_honors_domain_filter(self):
         tool = {**native_search_tool(BODY), 'allowed_domains': ['claude.com']}
         calls = []

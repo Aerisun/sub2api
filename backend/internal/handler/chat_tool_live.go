@@ -17,6 +17,7 @@ type chatToolLive struct {
 type chatLiveSnapshot struct {
 	content, reasoning string
 	tools              []service.InternalToolEvent
+	toolVersion        uint64
 	version            uint64
 	finished           bool
 	imageRequest       *chatImageRequest
@@ -27,7 +28,12 @@ func (live *chatToolLive) publish(content, reasoning string, tools []service.Int
 	live.mu.Lock()
 	defer live.mu.Unlock()
 	live.state.content, live.state.reasoning = content, reasoning
-	live.state.tools = append([]service.InternalToolEvent{}, tools...)
+	// A nil update is text-only. Keep the last complete tool list so that
+	// coalesced frames and readers reconnecting mid-answer see it too.
+	if tools != nil {
+		live.state.tools = append([]service.InternalToolEvent{}, tools...)
+		live.state.toolVersion++
+	}
 	if len(requests) > 0 {
 		live.state.imageRequest = requests[0]
 	}
@@ -47,6 +53,21 @@ func (live *chatToolLive) snapshot() (chatLiveSnapshot, <-chan struct{}) {
 	snapshot := live.state
 	snapshot.tools = append([]service.InternalToolEvent{}, snapshot.tools...)
 	return snapshot, live.changed
+}
+
+// Each SSE connection starts with a complete snapshot. Subsequent text
+// frames can omit unchanged sources, including across checkpoint polls.
+type chatToolCursor struct {
+	owner   *chatToolLive
+	version uint64
+}
+
+func (cursor *chatToolCursor) changed(live *chatToolLive, snapshot chatLiveSnapshot) bool {
+	if cursor.owner == live && cursor.version == snapshot.toolVersion {
+		return false
+	}
+	cursor.owner, cursor.version = live, snapshot.toolVersion
+	return true
 }
 
 // Reconnection offsets count Unicode characters, like PostgreSQL substring.

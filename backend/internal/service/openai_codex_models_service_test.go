@@ -371,6 +371,16 @@ func TestNewConfiguredCodexModelDescriptorUsesProviderMetadataAndSafeFallback(t 
 	require.False(t, isOpenAIGPT6AstraModel("gpt-6-other"))
 	require.Equal(t, int64(1_050_000), gpt6Astra.ContextWindow)
 	require.Equal(t, int64(1_050_000), gpt6Astra.MaxContextWindow)
+
+	gpt63Astra := newConfiguredCodexModelDescriptor("gpt-6.3-astra")
+	require.Equal(t, int64(272_000), gpt63Astra.ContextWindow)
+	require.Equal(t, int64(872_000), gpt63Astra.MaxContextWindow)
+	require.Equal(t, "medium", *gpt63Astra.DefaultReasoningLevel)
+	require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, effortsFromConfiguredCodexLevels(gpt63Astra.SupportedReasoningLevels))
+	require.True(t, configuredCodexSupportsPriorityServiceTier("gpt-6.3-astra"))
+	require.False(t, configuredCodexSupportsUltrafastServiceTier("gpt-6.3-astra"))
+	require.Equal(t, "gpt-6.3-astra", normalizeCodexModel("openai/gpt-6.3-astra"))
+
 	gpt6 := newConfiguredCodexModelDescriptor("gpt-6")
 	require.Equal(t, "GPT-6 (Astra)", gpt6.DisplayName)
 	require.True(t, strings.HasPrefix(strings.TrimSpace(gpt6.ModelMessages.InstructionsTemplate), "You are Codex, an agent based on GPT-6."))

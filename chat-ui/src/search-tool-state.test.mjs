@@ -13,6 +13,9 @@ test("only valid public link schemes appear in source cards, without duplicates"
   assert.deepEqual(searchSources({}), []);
 });
 test("queries retain source filters and survive empty/invalid state", () => {
+  const url = "https://docs.example.org/page";
+  assert.deepEqual(searchQueries({input:{open:[url]}}), [{query:url}]);
+  assert.deepEqual(searchQueries({input:{find:[{url, pattern:"版本"}]}}), [{query:"版本", domains:[url]}]);
   assert.deepEqual(searchQueries({input:{query:"文档"}}), [{query:"文档"}]);
   const query={query:"官方文档",domains:["example.com"],recency_days:7};
   assert.deepEqual(searchQueries({input:{queries:[query,{query:""},{query:null}]}}), [query]);

@@ -205,6 +205,21 @@
         "flex_multiplier": 0.5
       }
     },
+      "gpt-6.3-astra": {
+        "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+        "status": "developer_standard",
+        "note": "OpenAI 标准短上下文价，缓存写入为 30 分钟档。Fast ×2。输入超过 272,000 Token 时，整次请求按长上下文价计费。",
+        "pricing": {
+          "platform": "openai",
+          "models": ["gpt-6.3-astra"],
+          "billing_mode": "token",
+          "input_price": 8e-06,
+          "output_price": 4e-05,
+          "cache_read_price": 4e-07,
+          "cache_write_price": 1e-05,
+          "fast_multiplier": 2
+        }
+      },
       "gpt-6.2-astra": {
         "source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
         "status": "developer_standard",

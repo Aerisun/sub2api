@@ -4,7 +4,11 @@ export function toolState(tool: ToolCall) {
   return tool.status === "running" ? "input-available" as const : tool.status === "failed" ? "output-error" as const : "output-available" as const;
 }
 
-export function searchQueries(tool: ToolCall) {
+export function searchQueries(tool: ToolCall): {query: string; domains?: string[]; recency_days?: number}[] {
+  if (Array.isArray(tool.input?.open))
+    return tool.input.open.slice(0, 4).filter(url => typeof url === "string").map(query => ({query}));
+  if (Array.isArray(tool.input?.find))
+    return tool.input.find.slice(0, 4).filter(page => page?.url && page.pattern).map(page => ({query: page.pattern, domains: [page.url]}));
   const queries = tool.input?.queries || (tool.input?.query ? [{ query: tool.input.query }] : []);
   return queries.filter(query => typeof query?.query === "string" && query.query.trim()).slice(0, 4);
 }

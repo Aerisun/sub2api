@@ -37,6 +37,9 @@ export function MessageThinking({reasoning,tools=[],isStreaming,model=""}:{reaso
   hadSearch.current=searches > 0;
  },[isStreaming,searches]);
  if (!reasoning && !tools.length) return null;
+ if (!reasoning && tools.every(tool=>tool.name === "image_recognition" || tool.name === "web_search")) {
+  return <ToolCalls tools={tools}/>;
+ }
  const recognizing=tools.some(tool=>tool.name === "image_recognition" && tool.status === "running");
  const generating=tools.some(tool=>tool.name === "image_generation" && tool.status === "running");
  const searching=tools.some(tool=>tool.name === "web_search" && tool.status === "running");

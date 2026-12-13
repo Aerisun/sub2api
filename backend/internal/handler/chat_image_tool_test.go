@@ -119,6 +119,37 @@ func TestChatNativeVisionCatalogueIncludesOnlyVerifiedNativeModels(t *testing.T)
 	}
 }
 
+func TestChatNativeBrowserImagesSkipRecognitionAndRetainBatchSupport(t *testing.T) {
+	image := chatImage{ClientID: uuid.NewString(), MediaType: "image/png"}
+	original := "data:image/png;base64,ZmFrZQ=="
+	ctx := context.WithValue(context.Background(), chatImageInputsKey{}, map[string]string{image.ClientID: original})
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/v1/chat/completions", r.URL.Path)
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		require.Contains(t, string(raw), original)
+		require.NotContains(t, string(raw), "[图片识别结果]")
+		requests.Add(1)
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+	h := &ChatHistoryHandler{baseURL: upstream.URL, toolURL: upstream.URL, client: upstream.Client()}
+	for i, model := range []string{"glm-5.3-flash", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra",
+		"deepseek-v4.1-flash-1017", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5",
+		"claude-fable-5-2", "minimax-m3.1-flash", "gemini-4-neon", "gemini-4-neon-cc-format"} {
+		out := make(chan chatDelta, 8)
+		item := chatRecord{Model: model, Messages: []chatMessage{
+			{Role: "user", Content: "识别文字", Images: []chatImage{image}}, {Role: "assistant"},
+		}}
+		h.modelStream(ctx, 42, item, "Bearer fixture", nil, out)
+		require.True(t, (<-out).Done, model)
+		require.EqualValues(t, i+1, requests.Load(), model)
+	}
+	require.False(t, chatUseNativeVision("glm-5.3-flash", []chatImage{image, image, image, image, image}))
+	require.False(t, chatUseNativeVision("nemotron-3-ultra", []chatImage{image}))
+}
+
 func TestChatNonVisionImagesUseIndependentSingleImageToolsBeforeTextModel(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)

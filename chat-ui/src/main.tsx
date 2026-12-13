@@ -46,7 +46,7 @@ import {
   ImagePlus,
 } from "lucide-react";
 import { ImageAttachments, UploadImageButton, ImageGallery } from "./image-attachments";
-import { type ChatImage, persistImages, persistRecognitionImages, recognitionImageInputs, supportsNativeImages } from "./images";
+import { type ChatImage, persistImages, persistRecognitionImages, recognitionImageInputs, usesStoredImages } from "./images";
 import { useChatHistory } from "./use-chat-history";
 import type { Item, Chat } from "./chat-types";
 import { historyRequest } from "./history-api";
@@ -140,7 +140,7 @@ function App() {
   }));
   const selected = chats.find((chat) => chat.id === current);
   const model = [draft?.model, selected?.model].find((value): value is string => !!value && models.includes(value)) || models[0] || "";
-  const uploadLimit = supportsNativeImages(model) ? 4 : 12;
+  const uploadLimit = usesStoredImages(model) ? 4 : 12;
   const [efforts, setEfforts] = useState<Record<string, Effort>>(() => {
     try {
       return JSON.parse(localStorage.getItem(storageKey + ":efforts") || "{}");
@@ -294,9 +294,9 @@ function App() {
       const outgoing=append ? snapshot.messages.slice(-2) : snapshot.messages;
       // Text turns reach fetch synchronously. Only images needed by this turn
       // can delay it; old transcript synchronization is independent.
-      const uploaded=supportsNativeImages(model)
+      const uploaded=usesStoredImages(model)
         ? outgoing.some(m=>m.images?.some(image=>!image.assetID)) ? await persistImages(outgoing) : outgoing
-        : await persistRecognitionImages(outgoing);
+        : await persistRecognitionImages(outgoing, true);
       const persisted=append ? [...snapshot.messages.slice(0,-2),...uploaded] : uploaded;
       const imageInputs=await recognitionImageInputs(persisted);
       if (pending.stopRequested) {
@@ -529,10 +529,10 @@ function App() {
                       <div className="user-message-text"><InlineToolTimeline text={item.content} tools={[]} offsetKey="contentOffset" /></div>
                     ) : <InlineToolTimeline isAnimating={busy && index === messages.length - 1} text={item.content} tools={(item.tools || []).filter(tool => tool.name !== "web_search" && tool.name !== "image_recognition" && (tool.contentOffset || 0) > 0)} offsetKey="contentOffset" />)}
                     {item.role === "assistant" && item.tools?.length ? <ImageGenerationModels tools={item.tools} /> : null}
-                    {busy && index === messages.length - 1 && !item.content && !item.tools?.some(tool=>tool.name === "image_generation" && tool.status === "running") && (
+                    {busy && index === messages.length - 1 && !item.content &&
+                      (selected?.generation?.connection === "reconnecting" || !item.tools?.some(tool=>tool.status === "running")) && (
                       <GenerationWait preparing={preparing.has(composerID)} connection={selected?.generation?.connection}
-                        hasReasoning={!!item.reasoning}
-                        tool={item.tools?.some(tool=>tool.name === "web_search" && tool.status === "running") ? "web_search" : item.tools?.some(tool=>tool.name === "image_recognition" && tool.status === "running") ? "image_recognition" : undefined}/>
+                        hasReasoning={!!item.reasoning}/>
                     )}
                     {item.error && (
                       <p className="message-error">

@@ -21,6 +21,11 @@ _NO_IMAGE = re.compile(r'(?:不要|别|无需|不用).{0,8}(?:生图|生成.{0,8
 _EDIT = re.compile(r'改|换|变|调整|编辑|修|去掉|移除|替换|背景|颜色|风格|再来.{0,4}张|\b(?:edit|change|regenerate|another|remove|replace|background|colou?r|style)\b|make it|one more', re.I)
 _CALCULATION = re.compile(r'^\s*(?:(?:请|帮我|麻烦|please)\s*)?(?:计算|求解|calculate|compute|evaluate|solve)\s*[:：]?\s*[0-9(（][0-9\s.+*/×÷()（）^%−-]{1,100}', re.I)
 _EXTERNAL = re.compile(r'搜索|联网|最新|查证|核实|查一下|搜一下|\b(?:search|browse|verify|current|latest|web|look up)\b', re.I)
+_LOCAL_ONLY = re.compile(
+    r'(?:(?:请|帮我|麻烦|please)\s*)?(?:你好|您好|谢谢|hello|hi|thanks|'
+    r'(?:识别|提取|读出|抄录)(?:(?:这张)?(?:图|图片|照片|截图)(?:上|中|里)?的?)?(?:所有|全部)?(?:文字|文本)|'
+    r'(?:read|extract|transcribe|recognize) (?:the )?text(?: (?:in|from|on) (?:this|the) (?:image|picture|screenshot))?|'
+    r'(?:reply|respond)(?: with)? only (?:ok|pong)|ocr|ping)[.。!！\s]*', re.I)
 
 
 def _human_text(message, kind):
@@ -95,3 +100,16 @@ def self_contained_calculation(body, kind):
         if text:
             return bool(_CALCULATION.search(text) and not _EXTERNAL.search(text))
     return False
+
+
+def skip_optional_search(body, kind):
+    # Avoid sending a web schema for exact, self-contained prompts. A single
+    # additional instruction or any ambiguous follow-up keeps search available.
+    if self_contained_calculation(body, kind):
+        return True
+    history = body.get('contents' if kind == 'gemini' else 'input' if kind == 'responses' else 'messages', [])
+    if isinstance(history, str):
+        history = [{'role': 'user', 'content': history}]
+    if not isinstance(history, list) or not history:
+        return False
+    return bool(_LOCAL_ONLY.fullmatch(_human_text(history[-1], kind)))

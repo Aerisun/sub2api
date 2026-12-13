@@ -236,6 +236,43 @@
       ]
     }
   },
+    "gpt-6.3-astra": {
+      "name": "gpt-6.3-astra",
+      "limit": {
+        "context": 872000,
+        "output": 128000
+      },
+      "reasoning": true,
+      "options": {
+        "reasoningEffort": "medium"
+      },
+      "variants": {
+        "low": {
+          "reasoningEffort": "low"
+        },
+        "medium": {
+          "reasoningEffort": "medium"
+        },
+        "high": {
+          "reasoningEffort": "high"
+        },
+        "xhigh": {
+          "reasoningEffort": "xhigh"
+        },
+        "max": {
+          "reasoningEffort": "max"
+        }
+      },
+      "modalities": {
+        "input": [
+          "text",
+          "image"
+        ],
+        "output": [
+          "text"
+        ]
+      }
+    },
     "gpt-6.2-astra": {
       "name": "gpt-6.2-astra",
       "limit": {

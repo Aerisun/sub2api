@@ -1,0 +1,10 @@
+FROM python:3.12-slim
+# Keep cryptography aligned with requirements-aerisun.txt. With 51.0.1 the
+# media handshake timed out after ICE connected, before session.created.
+RUN pip install --no-cache-dir --only-binary=:all: aiortc==1.15.0 av==17.1.0 httpx==0.28.1 cryptography==50.0.2
+WORKDIR /app
+RUN install -d -m 0700 -o 1000 -g 1000 /run/sub2api-realtime
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+COPY realtime_bridge ./realtime_bridge
+USER 1000:1000
+CMD ["python", "-m", "realtime_bridge.server", "--socket", "/run/sub2api-realtime/bridge.sock"]
