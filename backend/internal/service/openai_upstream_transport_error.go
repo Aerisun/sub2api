@@ -5,14 +5,76 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 )
+
+// retryBufferedOpenAIChatAfterHTTP2Reset is called before any upstream headers
+// have arrived. Replay stateless inference once on the same proxy and account.
+// Hosted tools may already have run even if the peer never sent headers.
+func (s *OpenAIGatewayService) retryBufferedOpenAIChatAfterHTTP2Reset(ctx context.Context, req *http.Request, account *Account, proxyURL string, body []byte, firstErr error) (*http.Response, error) {
+	if ctx.Err() != nil || s.cfg == nil || !s.cfg.Gateway.OpenAIHTTP2.AllowProxyFallbackToHTTP1 ||
+		!account.IsOpenAIOAuthLike() || req.GetBody == nil || req.URL.String() != chatgptCodexURL ||
+		(!strings.HasPrefix(proxyURL, "http://") && !strings.HasPrefix(proxyURL, "https://")) ||
+		!isOpenAIHTTP2PeerProtocolReset(firstErr) {
+		return nil, firstErr
+	}
+	if s.pluginManager != nil && s.pluginManager.ShouldRouteOpenAIOAuth(account) {
+		return nil, firstErr
+	}
+	if gjson.GetBytes(body, "store").Bool() || gjson.GetBytes(body, "previous_response_id").String() != "" {
+		return nil, firstErr
+	}
+	for _, tool := range gjson.GetBytes(body, "tools").Array() {
+		switch tool.Get("type").String() {
+		case "function", "custom":
+		default:
+			return nil, firstErr
+		}
+	}
+
+	replayBody, err := req.GetBody()
+	if err != nil {
+		return nil, firstErr
+	}
+	retryCtx, cancel := context.WithCancel(req.Context())
+	stopCancel := context.AfterFunc(ctx, cancel)
+	retryReq := req.Clone(WithHTTPUpstreamProfile(retryCtx, HTTPUpstreamProfileOpenAIHTTP1))
+	retryReq.Body = replayBody
+	resp, err := s.doOpenAIUpstream(retryReq, proxyURL, account)
+	stopCancel()
+	if err != nil {
+		cancel()
+		logger.L().Warn("openai.chat_completions_http1_retry_failed", zap.Int64("account_id", account.ID))
+		return resp, err
+	}
+	resp.Body = &openAIRequestContextReadCloser{ReadCloser: resp.Body, cleanup: cancel}
+	logger.L().Info("openai.chat_completions_http1_retry_finished", zap.Int64("account_id", account.ID), zap.Int("status", resp.StatusCode))
+	return resp, nil
+}
+
+func isOpenAIHTTP2PeerProtocolReset(err error) bool {
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		err = requestErr.Err
+	}
+	// Go's HTTP/2 transport returns an internal StreamError, wrapped by
+	// net/http in *url.Error. Match the peer reset, not local parse errors,
+	// cancellation, timeouts, or other HTTP/2 stream failures.
+	reset, ok := strings.CutPrefix(err.Error(), "stream error: stream ID ")
+	if !ok {
+		return false
+	}
+	_, code, ok := strings.Cut(reset, "; ")
+	return ok && code == "PROTOCOL_ERROR; received from peer"
+}
 
 // openAITransportErrorTempUnschedDuration is how long an account is temporarily
 // unscheduled after a durable transport failure (matches tokenRefreshTempUnschedDuration).

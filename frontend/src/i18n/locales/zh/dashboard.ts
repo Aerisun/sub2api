@@ -174,6 +174,7 @@ export default {
       copied: '已复制',
       note: '这些环境变量将在当前终端会话中生效。如需永久配置，请将其添加到 ~/.bashrc、~/.zshrc 或相应的配置文件中。',
       claudeSettingsHint: '用户级持久配置。此文件包含 API 密钥，请勿提交到项目仓库。',
+      claudeDiscoverySettingsHint: '合并到 Claude 用户配置，替换旧的 modelPicker 和 availableModels。命令行和扩展重启后会根据当前密钥自动发现模型。',
       noGroupTitle: '请先分配分组',
       noGroupDescription:
         '此 API 密钥尚未分配分组，请先在密钥列表中点击分组列进行分配，然后才能查看使用配置。',
@@ -235,29 +236,29 @@ export default {
       deepseek: {
         description: '通过当前 DeepSeek 分组配置 Claude Code、Codex 或 OpenCode。',
         codexDescription: '使用 API Key 配置 Codex，并通过当前 DeepSeek 分组发送请求。',
-        codexConfigTomlHint: '下载下方模型目录，将两个文件保存到 Codex 配置目录后重启 Codex。',
-        codexNote: '启动 Codex 前先导出 SUB2API_API_KEY。下载的目录只包含模型元数据，不包含 API Key。'
+        codexConfigTomlHint: '已启用模型自动发现。删除旧的 model_catalog_json 配置，保存后完全退出并重启 Codex。',
+        codexNote: '启动 Codex 前先导出 SUB2API_API_KEY。Codex 会自动获取可用模型。'
       },
       minimax: {
         description: '通过当前 MiniMax 分组配置 Claude Code、Codex 或 OpenCode。',
         codexDescription: '使用 API Key 配置 Codex，并通过当前 MiniMax 分组发送请求。',
-        codexConfigTomlHint: '下载下方模型目录，将两个文件保存到 Codex 配置目录后重启 Codex。',
-        codexNote: '启动 Codex 前先导出 SUB2API_API_KEY。下载的目录只包含模型元数据，不包含 API Key。'
+        codexConfigTomlHint: '已启用模型自动发现。删除旧的 model_catalog_json 配置，保存后完全退出并重启 Codex。',
+        codexNote: '启动 Codex 前先导出 SUB2API_API_KEY。Codex 会自动获取可用模型。'
       },
       composite: {
         description: '通过当前 Composite 路由分组配置受支持的客户端。',
         codexDescription: '使用 API Key 和当前 Composite 分组的完整模型目录配置 Codex。',
-        codexConfigTomlHint: '下载下方模型目录，将两个文件保存到 Codex 配置目录后重启 Codex。',
+        codexConfigTomlHint: '已启用模型自动发现。删除旧的 model_catalog_json 配置，保存后完全退出并重启 Codex。',
         codexNote: '启动 Codex 前先导出 SUB2API_API_KEY；分组会根据目录中选中的模型路由请求。'
       },
       routedCodex: {
         description: '使用当前路由分组的完整模型目录配置 Codex。',
-        configTomlHint: '下载下方模型目录，将两个文件保存到 Codex 配置目录后重启 Codex。',
-        note: '启动 Codex 前先导出 SUB2API_API_KEY。下载的目录只包含模型元数据，不包含 API Key。'
+        configTomlHint: '已启用模型自动发现。删除旧的 model_catalog_json 配置，保存后完全退出并重启 Codex。',
+        note: '启动 Codex 前先导出 SUB2API_API_KEY。Codex 会自动获取可用模型。'
       },
       codexModelCatalog: {
         title: 'Codex 模型目录',
-        description: '使用当前 API Key 获取目录，并保存到 config.toml 引用的路径。',
+        description: 'Codex 会按密钥权限自动刷新模型，无需下载目录。下方可选导出供旧版客户端使用。',
         fetch: '获取目录',
         retry: '重试',
         download: '下载目录',

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -54,8 +55,9 @@ func TestVisionToolLifecycleAndCacheReuse(t *testing.T) {
 	for attempt := 0; attempt < 2; attempt++ {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/chat/completions", nil)
 		c.Set("api_key", &APIKey{ID: 88, UserID: 4})
-		stop := startAuxiliaryVisionKeepalive(c, account, body, true)
+		stop := startChatImageKeepalive(c)
 		_, err := svc.bridgeAuxiliaryImageInputs(context.Background(), c, account, body)
 		stop()
 		require.NoError(t, err)

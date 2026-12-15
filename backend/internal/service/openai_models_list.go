@@ -192,7 +192,7 @@ func projectAccountModelsBody(body []byte, account *Account, group *Group, codex
 		}
 		// Apply the allowlist to public names after mapping, not upstream targets.
 		if codex {
-			if isCodexDedicatedMediaModel(id) {
+			if isCodexNonChatModel(id) {
 				continue
 			}
 			if strings.HasPrefix(id, codexAutoModelPrefix) && len(FilterCodexModelIDsForGroup([]string{id}, group)) == 0 {

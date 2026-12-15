@@ -24,7 +24,7 @@ FAMILY = {
     "gpt-6": "Codex", "gpt-5.6": "Codex",
     "claude-": "Claude", "gemini-": "Gemini", "deepseek-": "DeepSeek",
     "glm-": "GLM", "kimi-": "Kimi", "minimax-": "MiniMax", "qwen": "Qwen",
-    "gte-": "GTE",
+    "gte-": "GTE", "laguna-": "Poolside",
     "nemotron-": "NVIDIA", "nvidia/": "NVIDIA", "step-": "阶跃星辰",
     "image_generation": "工具", "image_recognition": "工具", "web_search": "工具",
 }
@@ -54,7 +54,7 @@ def main():
     prices = {model: entry for entry in group["model_pricing"] for model in entry["models"]}
     catalog = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
     delegated = catalog.get("delegated_capabilities", {})
-    if allowed != set(prices) | set(delegated):
+    if allowed - (set(prices) | set(delegated)):
         raise RuntimeError("Public price page cannot be generated from incomplete pricing")
     if delegated:
         plaza = api.request("/api/v1/model-plaza")

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -20,6 +21,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
+
+var errAuxiliaryInvalidImageInput = errors.New("provide an image URL or a base64 data URL for each image")
 
 const (
 	auxiliaryVisionStateKey          = "auxiliary_vision_bridge_state"
@@ -36,7 +39,7 @@ type auxiliaryVisionUsage struct {
 	ClaudeResult *ForwardResult
 }
 
-// Bound silent Auxiliary body reads as well as response headers. Active streams can
+// Bound silent image-request body reads as well as response headers. Active streams can
 // run normally; cancellation interrupts a blocked read before body cleanup.
 type auxiliaryVisionIdleReadCloser struct {
 	io.ReadCloser
@@ -48,6 +51,18 @@ func (r *auxiliaryVisionIdleReadCloser) Read(p []byte) (int, error) {
 	timer := time.AfterFunc(r.idle, r.cancel)
 	defer timer.Stop()
 	return r.ReadCloser.Read(p)
+}
+
+type chatImageStreamBody struct {
+	*openAIRequestContextReadCloser
+	firstOutputTimer *time.Timer
+}
+
+func (r *chatImageStreamBody) markOutput() {
+	if r.firstOutputTimer != nil {
+		r.firstOutputTimer.Stop()
+		r.firstOutputTimer = nil
+	}
 }
 
 type nativeVisionBridgeForwarder interface {
@@ -73,14 +88,14 @@ type auxiliaryVisionState struct {
 }
 
 func auxiliaryRequestHasImageInput(account *Account, body []byte) bool {
-	return auxiliaryImageBridgeEnabled(account, gjson.GetBytes(body, "model").String()) &&
-		openAIJSONValueMayContainImageInput(gjson.GetBytes(body, "messages"))
+	return openAIJSONValueMayContainImageInput(gjson.GetBytes(body, "messages")) &&
+		auxiliaryImageBridgeEnabled(account, gjson.GetBytes(body, "model").String())
 }
 
 // Reuse the gateway's synchronized SSE comment writer and byte accounting so
 // waiting for vision does not prevent provider failover or corrupt final errors.
-func startAuxiliaryVisionKeepalive(c *gin.Context, account *Account, body []byte, stream bool) func() {
-	if c == nil || !stream || !auxiliaryRequestHasImageInput(account, body) {
+func startChatImageKeepalive(c *gin.Context) func() {
+	if c == nil {
 		return func() {}
 	}
 	state := auxiliaryVisionRequestState(c)
@@ -106,21 +121,24 @@ func auxiliaryVisionRequestState(c *gin.Context) *auxiliaryVisionState {
 	return state
 }
 
-func writeAuxiliaryVisionStreamError(c *gin.Context, status int, errType, message string) bool {
-	if c == nil {
+func writeChatImageStreamError(c *gin.Context, status int, errType, message, responseID, model string) bool {
+	if c == nil || IsResponseCommitted(c) || (c.Request != nil && c.Request.Context().Err() != nil) {
 		return false
 	}
 	value, exists := c.Get(auxiliaryVisionStateKey)
 	state, ok := value.(*auxiliaryVisionState)
-	if !exists || !ok || !state.KeepaliveStarted || !StopOpenAICompactSSEKeepaliveCommitted(c) {
+	if !exists || !ok || !state.KeepaliveStarted {
+		return false
+	}
+	if !StopOpenAICompactSSEKeepaliveCommitted(c) && !c.Writer.Written() {
 		return false
 	}
 	MarkResponseCommitted(c)
-	MarkOpsStreamFailure(c, errType, "auxiliary_image_request_failed", message, status)
+	MarkOpsStreamFailure(c, errType, "chat_image_request_failed", message, status)
 	payload, _ := json.Marshal(gin.H{"type": "error", "error": gin.H{"type": errType, "message": message}})
 	frame := "event: error\ndata: " + string(payload) + "\n\n"
 	if c.Request != nil && strings.Contains(c.Request.URL.Path, "/responses") {
-		frame = buildOpenAIResponseFailedSSE("", "", payload, message)
+		frame = buildOpenAIResponseFailedSSE(responseID, model, payload, message)
 	}
 	_, _ = io.WriteString(c.Writer, frame)
 	c.Writer.Flush()
@@ -128,16 +146,46 @@ func writeAuxiliaryVisionStreamError(c *gin.Context, status int, errType, messag
 }
 
 func auxiliaryImageBridgeEnabled(account *Account, model string) bool {
-	name := strings.ToLower(lastOpenAIModelSegment(model))
-	nemotron := (name == "nemotron-3.5" || name == "nemotron-3.5-lightning-30b-a3b") &&
-		account != nil && (account.getExtraString("nvidia_image_tool") == "deepseek" || account.getExtraString("nvidia_image_tool") == "configured")
-	return account != nil && account.Platform == PlatformOpenAI &&
-		nemotron && account.getExtraInt("image_bridge_account_id") > 0 &&
-		account.getExtraString("image_bridge_model") != ""
+	if account == nil || account.Type != AccountTypeAPIKey ||
+		account.getExtraInt("image_bridge_account_id") <= 0 || account.getExtraString("image_bridge_model") == "" {
+		return false
+	}
+	upstreamModel := account.GetMappedModel(model)
+	if account.Platform == PlatformOpenAI && (knownTextOnlyNVIDIAChatModel(model) || knownTextOnlyNVIDIAChatModel(upstreamModel)) {
+		return true
+	}
+	// Scope metadata-based conversion to the Chat Completions pipeline. Native
+	// Responses can have assistant state or tools that cannot be lowered to CC.
+	if !shouldForwardOpenAIResponsesViaRawChatCompletions(account) {
+		return false
+	}
+	for _, candidate := range []string{upstreamModel, model} {
+		if metadata, ok := account.GetUpstreamModelMetadata(candidate); ok {
+			modalities := normalizeCodexInputModalities(metadata.InputModalities)
+			if len(modalities) > 0 {
+				return !stringSliceContains(modalities, "image")
+			}
+		}
+		if candidate == model {
+			break
+		}
+	}
+	return false
+}
+
+func knownTextOnlyNVIDIAChatModel(model string) bool {
+	switch strings.ToLower(lastOpenAIModelSegment(model)) {
+	case "nemotron-3.5", "nemotron-3.5-lightning", "nemotron-3.5-lightning-30b-a3b",
+		"nemotron-3-ultra", "nemotron-3-ultra-550b-a55b", "laguna-xs-2.1":
+		return true
+	default:
+		return false
+	}
 }
 
 func shouldForwardOpenAIResponsesViaRawChatCompletionsForBody(account *Account, body []byte) bool {
-	return auxiliaryImageBridgeEnabled(account, gjson.GetBytes(body, "model").String()) || shouldForwardOpenAIResponsesViaRawChatCompletions(account)
+	return shouldForwardOpenAIResponsesViaRawChatCompletions(account) ||
+		auxiliaryImageBridgeEnabled(account, gjson.GetBytes(body, "model").String())
 }
 
 func attachAuxiliaryVisionUsage(c *gin.Context, result *OpenAIForwardResult) {
@@ -151,7 +199,7 @@ func attachAuxiliaryVisionUsage(c *gin.Context, result *OpenAIForwardResult) {
 	}
 }
 
-// Text-only Nemotron requests use the explicitly configured vision account.
+// Text-only chat requests use the explicitly configured vision account.
 // Replace images in place without changing the text model's controls or tools.
 // Request-local reuse survives failover; inline descriptions also have a bounded,
 // customer-scoped cache so history images do not require another helper call.
@@ -163,12 +211,27 @@ func (s *OpenAIGatewayService) bridgeAuxiliaryImageInputs(ctx context.Context, c
 	if err := decodeOpenAIJSONUseNumber(body, &payload); err != nil {
 		return nil, fmt.Errorf("parse Auxiliary image input: %w", err)
 	}
+	// Validate every image part before calling the helper. A malformed sibling
+	// must not survive the rewrite and reach a text-only provider.
 	urls := collectGrokComposerImageURLs(payload)
-	if len(urls) == 0 {
-		return body, nil
+	imageParts := 0
+	for _, message := range gjson.GetBytes(body, "messages").Array() {
+		for _, part := range message.Get("content").Array() {
+			if openAIJSONValueMayContainImageInput(part) {
+				imageParts++
+			}
+		}
+	}
+	if len(urls) == 0 || len(urls) != imageParts {
+		return nil, errAuxiliaryInvalidImageInput
 	}
 	if len(urls) > 16 {
-		return nil, fmt.Errorf("Auxiliary image input supports at most 16 images per request")
+		return nil, fmt.Errorf("auxiliary vision supports at most 16 images per request: %w", errAuxiliaryInvalidImageInput)
+	}
+	for _, url := range urls {
+		if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "data:image/") {
+			return nil, errAuxiliaryInvalidImageInput
+		}
 	}
 	state := auxiliaryVisionRequestState(c)
 	ctx, cancel := context.WithTimeout(ctx, auxiliaryVisionTotalTimeout)
@@ -262,7 +325,11 @@ func rewriteAuxiliaryImagesAsText(payload map[string]any, descriptions map[strin
 		parts, _ := msg["content"].([]any)
 		for index, part := range parts {
 			if url := grokComposerImageURLFromPart(part); url != "" {
-				parts[index] = map[string]any{"type": "text", "text": "图片内容：\n" + descriptions[auxiliaryImageDigest(url)]}
+				replacement := map[string]any{"type": "text", "text": "图片内容：\n" + descriptions[auxiliaryImageDigest(url)]}
+				if control, ok := part.(map[string]any)["cache_control"]; ok {
+					replacement["cache_control"] = control
+				}
+				parts[index] = replacement
 			}
 		}
 	}

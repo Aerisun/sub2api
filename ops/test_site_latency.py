@@ -26,8 +26,22 @@ class SiteLatencyTests(unittest.TestCase):
                                                                       headers={'content-type': 'text/html'}))
         with httpx.Client(transport=transport) as client:
             result = check_entries(client, 'https://example.invalid/sub2api')
-        self.assertEqual(len(result), 2)
+        self.assertEqual(len(result), 3)
         self.assertFalse(any(row['ok'] for row in result))
+
+    def test_guide_probe_detects_fallback_html_and_accepts_svg(self):
+        def serve(request):
+            path = request.url.path
+            if path.endswith('api-guide.html'):
+                return httpx.Response(200, text='<img src="./logo.svg"><script src="./docs.js?v=2"></script>',
+                                      headers={'content-type': 'text/html'})
+            if path.endswith('logo.svg'):
+                return httpx.Response(200, content=b'<svg/>', headers={'content-type': 'image/svg+xml'})
+            return httpx.Response(200, text='<html></html>', headers={'content-type': 'text/html'})
+        with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+            result = {row['path']: row['ok'] for row in check_entries(client, 'https://example.invalid/sub2api')}
+        self.assertTrue(result['/sub2api/logo.svg'])
+        self.assertFalse(result['/sub2api/docs.js'])
 
     def test_connection_failures_are_recorded_without_losing_the_report(self):
         def failure(request):

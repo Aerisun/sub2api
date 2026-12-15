@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -261,6 +262,44 @@ func TestAuxiliaryImageBridgeFailureDoesNotSendImageToTextModel(t *testing.T) {
 	require.Equal(t, body, unchanged)
 }
 
+func TestAuxiliaryImageBridgeRoutesTextModelsAndPreservesNativeVision(t *testing.T) {
+	account, _, _, _ := auxiliaryVisionFixture()
+	account.Credentials["model_mapping"] = map[string]any{
+		"provider-alias": "custom/text-model",
+		"vision-alias":   "custom/vision-model",
+	}
+	account.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{Models: map[string]UpstreamModelMetadata{
+		"custom/text-model":   {InputModalities: []string{"text"}},
+		"custom/vision-model": {InputModalities: []string{"text", "image"}},
+	}})
+	for _, model := range []string{"nemotron-3.5-lightning", "nvidia/nemotron-3-ultra-550b-a55b", "poolside/laguna-xs-2.1", "provider-alias"} {
+		require.True(t, auxiliaryImageBridgeEnabled(account, model), model)
+	}
+	for _, model := range []string{"vision-alias", "nvidia/nemotron-3.5-super-vl-120b-a12b", "unknown-model"} {
+		require.False(t, auxiliaryImageBridgeEnabled(account, model), model)
+	}
+}
+
+func TestAuxiliaryImageBridgeRejectsInvalidSiblingBeforeUpstream(t *testing.T) {
+	account, _, svc, upstream := auxiliaryVisionFixture()
+	body := []byte(`{"model":"nemotron-3-ultra","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}},{"type":"image_url"}]}]}`)
+	_, err := svc.bridgeAuxiliaryImageInputs(context.Background(), nil, account, body)
+	require.ErrorIs(t, err, errAuxiliaryInvalidImageInput)
+	require.Empty(t, upstream.requests)
+}
+
+func TestAuxiliaryImageBridgeDoesNotSendPrivateProgressToExternalClients(t *testing.T) {
+	for _, path := range []string{"/v1/messages", "/v1/responses", "/v1/chat/completions"} {
+		t.Run(path, func(t *testing.T) {
+			c, rec := newAntigravityCompatContext(http.MethodPost, path, nil)
+			stop := startOpenAISSEKeepalive(c, time.Hour)
+			defer stop()
+			writeInternalVisionToolEvent(c, InternalToolEvent{Name: "image_recognition", Status: "running"})
+			require.Empty(t, rec.Body.String())
+		})
+	}
+}
+
 func TestForwardAsAnthropic_AuxiliaryImageBridge(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	account, _, svc, upstream := auxiliaryVisionFixture()
@@ -268,7 +307,7 @@ func TestForwardAsAnthropic_AuxiliaryImageBridge(t *testing.T) {
 	upstream.responses = []*http.Response{upstream.resp, {StatusCode: http.StatusOK,
 		Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"text-probe","object":"chat.completion","model":"Nemotron-3.5","choices":[{"message":{"role":"assistant","content":"4729"},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":2,"total_tokens":52}}`))}}
 	upstream.resp = nil
-	body := []byte(`{"model":"Nemotron-3.5","max_tokens":128,"output_config":{"effort":"high"},"messages":[{"role":"user","content":[{"type":"text","text":"Read the number"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}]}`)
+	body := []byte(`{"model":"Nemotron-3.5","max_tokens":128,"output_config":{"effort":"high"},"messages":[{"role":"user","content":[{"type":"text","text":"Read the number"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]},{"role":"system","content":"Client reminder"}]}`)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
 	result, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "")
@@ -354,7 +393,6 @@ func TestAuxiliaryImageBridgeNativeSonnetNoneDisablesThinking(t *testing.T) {
 }
 
 func TestAuxiliaryImageBridgeKeepaliveDoesNotBlockFailover(t *testing.T) {
-	account, _, _, _ := auxiliaryVisionFixture()
 	c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/messages", nil)
 	state := auxiliaryVisionRequestState(c)
 	state.KeepaliveStarted = true
@@ -363,8 +401,7 @@ func TestAuxiliaryImageBridgeKeepaliveDoesNotBlockFailover(t *testing.T) {
 	stop()
 	require.Contains(t, rec.Body.String(), ": keepalive\n\n")
 	require.Equal(t, -1, OpenAICompactKeepaliveAdjustedWrittenSize(c))
-	body := []byte(`{"model":"Nemotron-3.5","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}]}`)
-	startAuxiliaryVisionKeepalive(c, account, body, true)()
+	startChatImageKeepalive(c)()
 	require.Equal(t, -1, OpenAICompactKeepaliveAdjustedWrittenSize(c))
 }
 
@@ -377,6 +414,23 @@ func TestAuxiliaryImageBridgeSilentBodyReadIsBounded(t *testing.T) {
 	_, err := reader.Read(make([]byte, 1))
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoError(t, reader.Close())
+}
+
+func TestChatImageFirstOutputTimeoutIgnoresUpstreamKeepalive(t *testing.T) {
+	ctx, guard := newOpenAIFirstOutputHeaderGuard(context.Background(), func() {}, time.Now().Add(20*time.Millisecond))
+	defer guard.close()
+	source := newContextBoundBlockingReadCloser([]byte(": ping\n\ndata: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n"))
+	source.ctx = ctx
+	body := &chatImageStreamBody{
+		openAIRequestContextReadCloser: &openAIRequestContextReadCloser{ReadCloser: source, cleanup: guard.close},
+		firstOutputTimer:               guard.timer,
+	}
+	defer func() { _ = body.Close() }()
+	svc := &OpenAIGatewayService{}
+	c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/responses", nil)
+	result := svc.scanCCStream(c, &http.Response{Body: body}, "fixture", "fixture", time.Now(), func(*apicompat.ChatCompletionsChunk) {})
+	require.ErrorIs(t, result.Err, context.Canceled)
+	require.Nil(t, result.FirstTokenMs)
 }
 
 func TestAuxiliaryImageBridgeErrorsAfterKeepaliveTerminateInProtocol(t *testing.T) {
@@ -396,6 +450,58 @@ func TestAuxiliaryImageBridgeErrorsAfterKeepaliveTerminateInProtocol(t *testing.
 				require.Contains(t, rec.Body.String(), "event: response.failed")
 			} else {
 				require.Contains(t, rec.Body.String(), "event: error\ndata:")
+			}
+		})
+	}
+}
+
+func TestChatImageStreamReportsFailureAfterPartialOutput(t *testing.T) {
+	for _, tc := range []struct {
+		path, request, terminal, completed string
+	}{
+		{"/v1/messages",
+			`{"model":"nemotron-3-ultra","stream":true,"max_tokens":1024,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}]}`,
+			"event: error\n", "event: message_stop\n"},
+		{"/v1/responses",
+			`{"model":"nemotron-3-ultra","stream":true,"input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]}]}`,
+			"event: response.failed\n", "event: response.completed\n"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			account, _, svc, upstream := auxiliaryVisionFixture()
+			account.Credentials["model_mapping"] = map[string]any{"nemotron-3-ultra": "nvidia/nemotron-3-ultra-550b-a55b"}
+			upstream.responses = []*http.Response{upstream.resp, {
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body: io.NopCloser(strings.NewReader("data: {\"id\":\"partial-fixture\",\"choices\":[{\"delta\":{\"content\":\"part of the answer\"}}]}\n\n" +
+					"data: {\"error\":{\"message\":\"upstream stopped\"}}\n\ndata: [DONE]\n\n")),
+			}}
+			upstream.resp = nil
+			body := []byte(tc.request)
+			c, recorder := newAntigravityCompatContext(http.MethodPost, tc.path, body)
+			var err error
+			if tc.path == "/v1/messages" {
+				_, err = svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "")
+			} else {
+				_, err = svc.Forward(context.Background(), c, account, body)
+			}
+			require.Error(t, err)
+			require.True(t, IsResponseCommitted(c))
+			output := recorder.Body.String()
+			require.Contains(t, output, "part of the answer")
+			require.Equal(t, 1, strings.Count(output, tc.terminal))
+			require.NotContains(t, output, tc.completed)
+			if tc.path == "/v1/responses" {
+				id := ""
+				for _, line := range strings.Split(output, "\n") {
+					data := strings.TrimPrefix(line, "data: ")
+					switch gjson.Get(data, "type").String() {
+					case "response.created":
+						id = gjson.Get(data, "response.id").String()
+						require.NotEmpty(t, id)
+					case "response.failed":
+						require.Equal(t, id, gjson.Get(data, "response.id").String())
+					}
+				}
 			}
 		})
 	}

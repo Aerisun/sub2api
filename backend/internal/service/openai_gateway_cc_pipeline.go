@@ -223,18 +223,35 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	userAgent string,
 	grokCacheIdentity string,
 ) (*http.Response, error) {
-	hasAuxiliaryImages := auxiliaryRequestHasImageInput(account, body)
-	stopVisionKeepalive := startAuxiliaryVisionKeepalive(c, account, body, stream)
-	defer stopVisionKeepalive()
+	hasImages := openAIJSONValueMayContainImageInput(gjson.GetBytes(body, "messages"))
+	stopVisionKeepalive := func() {}
+	if stream && hasImages {
+		stopVisionKeepalive = startChatImageKeepalive(c)
+	}
+	keepaliveOwnedByBody := false
+	defer func() {
+		if !keepaliveOwnedByBody {
+			stopVisionKeepalive()
+		}
+	}()
 	var bridgeErr error
 	body, bridgeErr = s.bridgeAuxiliaryImageInputs(ctx, c, account, body)
 	if bridgeErr != nil {
-		if c != nil && !c.Writer.Written() {
+		if c != nil {
+			status, errType := http.StatusBadGateway, "upstream_error"
+			if errors.Is(bridgeErr, errAuxiliaryInvalidImageInput) {
+				status, errType = http.StatusBadRequest, "invalid_request_error"
+			} else if strings.Contains(c.Request.URL.Path, "/messages") {
+				errType = "api_error"
+			}
+			if writeChatImageStreamError(c, status, errType, bridgeErr.Error(), "", "") || c.Writer.Written() {
+				return nil, bridgeErr
+			}
 			if strings.Contains(c.Request.URL.Path, "/messages") {
-				writeAnthropicError(c, http.StatusBadGateway, "api_error", bridgeErr.Error())
+				writeAnthropicError(c, status, errType, bridgeErr.Error())
 				MarkResponseCommitted(c)
 			} else {
-				writeChatCompletionsError(c, http.StatusBadGateway, "upstream_error", bridgeErr.Error())
+				writeChatCompletionsError(c, status, errType, bridgeErr.Error())
 			}
 		}
 		return nil, bridgeErr
@@ -247,10 +264,11 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	body = adaptNamedChatCompletionsToolChoice(account, body)
 	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 	var headerGuard *openAIFirstOutputHeaderGuard
-	if hasAuxiliaryImages {
-		// Auxiliary vision is bounded above; also bound the subsequent text-model
-		// header wait, which otherwise inherits the long generic HTTP timeout.
-		upstreamCtx, headerGuard = newOpenAIFirstOutputHeaderGuard(ctx, releaseUpstreamCtx, time.Now().Add(45*time.Second))
+	const imageOutputTimeout = 45 * time.Second
+	if hasImages {
+		// Bound first output and subsequent silent reads for both native vision
+		// and text models receiving a description. Upstream pings do not count.
+		upstreamCtx, headerGuard = newOpenAIFirstOutputHeaderGuard(ctx, releaseUpstreamCtx, time.Now().Add(imageOutputTimeout))
 	}
 	upstreamReq, err := http.NewRequestWithContext(upstreamCtx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if headerGuard == nil {
@@ -308,14 +326,14 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 		proxyURL = account.Proxy.URL()
 	}
 	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
-	if headerGuard != nil && headerGuard.stopHeaderWait() {
+	if err != nil && headerGuard != nil && headerGuard.stopHeaderWait() {
 		headerGuard.close()
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
 		return nil, &UpstreamFailoverError{StatusCode: http.StatusGatewayTimeout,
 			SafeToFailoverAfterWrite: true,
-			ResponseBody:             []byte(`{"error":{"type":"upstream_timeout","message":"Text model did not respond after image analysis within 45 seconds"}}`)}
+			ResponseBody:             []byte(`{"error":{"type":"upstream_timeout","message":"Upstream model did not start responding to the image request within 45 seconds"}}`)}
 	}
 	if err != nil {
 		if headerGuard != nil {
@@ -324,8 +342,17 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 	}
 	if headerGuard != nil {
-		resp.Body = &openAIRequestContextReadCloser{ReadCloser: &auxiliaryVisionIdleReadCloser{
-			ReadCloser: resp.Body, cancel: headerGuard.cancel, idle: 45 * time.Second}, cleanup: headerGuard.close}
+		keepaliveOwnedByBody = true
+		resp.Body = &chatImageStreamBody{
+			openAIRequestContextReadCloser: &openAIRequestContextReadCloser{
+				ReadCloser: &auxiliaryVisionIdleReadCloser{ReadCloser: resp.Body, cancel: headerGuard.cancel, idle: imageOutputTimeout},
+				cleanup: func() {
+					headerGuard.close()
+					stopVisionKeepalive()
+				},
+			},
+			firstOutputTimer: headerGuard.timer,
+		}
 	}
 	return resp, nil
 }
@@ -374,6 +401,10 @@ func (s *OpenAIGatewayService) scanCCStream(
 			st.SawDone = true
 			break
 		}
+		if gjson.Get(payload, "error").IsObject() {
+			st.Err = errors.New("upstream chat stream returned an error")
+			return st
+		}
 		// 观察上游 CC chunk 回显的 model / service_tier（计费以回显为准）。
 		// CC chunk 无 type 字段，按 untyped payload 观察（上游约束：只有终止
 		// 事件与无类型 body 报告实际处理档位）。
@@ -396,6 +427,9 @@ func (s *OpenAIGatewayService) scanCCStream(
 		if st.FirstTokenMs == nil && !isOpenAIChatUsageOnlyStreamChunk(payload) && chatChunkStartsResponsesOutput(&chunk) {
 			ms := int(time.Since(startTime).Milliseconds())
 			st.FirstTokenMs = &ms
+			if body, ok := resp.Body.(*chatImageStreamBody); ok {
+				body.markOutput()
+			}
 		}
 		emit(&chunk)
 	}
@@ -408,6 +442,8 @@ func (s *OpenAIGatewayService) scanCCStream(
 			)
 		}
 		st.Err = err
+	} else if _, ok := resp.Body.(*chatImageStreamBody); ok && !st.SawDone && st.FirstTokenMs == nil {
+		st.Err = io.ErrUnexpectedEOF
 	}
 	return st
 }

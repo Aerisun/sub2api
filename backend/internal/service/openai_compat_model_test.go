@@ -524,14 +524,15 @@ func TestForwardAsAnthropic_GPT6AstraPromptCacheIdentityStableAcrossAppendedTurn
 			}
 
 			bodies := [][]byte{
-				[]byte(`{"model":"claude-sonnet-4-5","max_tokens":16,"system":"You are helpful.","messages":[{"role":"user","content":"Inspect the repository"}],"stream":false}`),
-				[]byte(`{"model":"claude-sonnet-4-5","max_tokens":16,"system":"You are helpful.","messages":[{"role":"user","content":"Inspect the repository"},{"role":"assistant","content":"Done."},{"role":"user","content":"Run the tests"}],"stream":false}`),
+				[]byte(`{"model":"claude-sonnet-4-5","max_tokens":16,"output_config":{"effort":"high"},"system":"You are helpful.","messages":[{"role":"user","content":"Inspect the repository"}],"stream":false}`),
+				[]byte(`{"model":"claude-sonnet-4-5","max_tokens":16,"output_config":{"effort":"high"},"system":"You are helpful.","messages":[{"role":"user","content":"Inspect the repository"},{"role":"assistant","content":"Done."},{"role":"user","content":"Run the tests"}],"stream":false}`),
 			}
 			for _, body := range bodies {
 				rec := httptest.NewRecorder()
 				c, _ := gin.CreateTestContext(rec)
 				c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
 				c.Request.Header.Set("Content-Type", "application/json")
+				c.Request.Header.Set(claudeCodeGPTFastHeader, "1")
 
 				result, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", mappedModel)
 				require.NoError(t, err)
@@ -542,6 +543,10 @@ func TestForwardAsAnthropic_GPT6AstraPromptCacheIdentityStableAcrossAppendedTurn
 			require.Len(t, upstream.requests, 2)
 			require.Equal(t, mappedModel, gjson.GetBytes(upstream.bodies[0], "model").String())
 			require.Equal(t, mappedModel, gjson.GetBytes(upstream.bodies[1], "model").String())
+			for _, body := range upstream.bodies {
+				require.Equal(t, "high", gjson.GetBytes(body, "reasoning.effort").String())
+				require.Equal(t, "priority", gjson.GetBytes(body, "service_tier").String())
+			}
 			firstCacheKey := gjson.GetBytes(upstream.bodies[0], "prompt_cache_key").String()
 			secondCacheKey := gjson.GetBytes(upstream.bodies[1], "prompt_cache_key").String()
 			require.NotEmpty(t, firstCacheKey)

@@ -1,5 +1,8 @@
-/* Documentation surfaces use the same font, controls and card styles as the app. */
+/* Standalone pages must not depend on the main app's hashed CSS bundle. */
 :root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  line-height: 1.5;
   --docs-bg: #f9fafb;
   --docs-surface: #fff;
   --docs-text: #111827;
@@ -11,6 +14,7 @@
   --docs-active: #f0fdfa;
 }
 :root.dark {
+  color-scheme: dark;
   --docs-bg: #020617;
   --docs-surface: #1e293b;
   --docs-text: #f3f4f6;
@@ -21,7 +25,19 @@
   --docs-accent: #2dd4bf;
   --docs-active: #134e4a33;
 }
-body { color: var(--docs-text); background: var(--docs-bg); font-size: 14px; }
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; color: var(--docs-text); background: var(--docs-bg); font-size: 14px; }
+a { color: inherit; text-decoration: none; }
+button { padding: 0; color: inherit; background: none; border: none; }
+button:enabled { cursor: pointer; }
+table { border-collapse: collapse; }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.card { background: var(--docs-surface); border: 1px solid var(--docs-line); border-radius: 12px; }
+.btn, .input { color: var(--docs-text); background: var(--docs-surface); border: 1px solid var(--docs-line); border-radius: 8px; padding: 8px 12px; }
+.btn:hover { color: var(--docs-accent); background: var(--docs-active); border-color: var(--docs-accent); }
+.docs-builder-key-actions a { color: var(--docs-accent); }
+.docs-builder-key-actions a:hover { text-decoration: underline; }
 button, input, select, textarea { font: inherit; }
 a { text-underline-offset: 3px; }
 main a:not(.btn), .docs-footer a, .docs-foot a { color: var(--docs-accent); }
@@ -48,6 +64,7 @@ button, input { caret-color: var(--docs-accent); }
   display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 40px;
 }
 .docs-sidebar { align-self: start; position: sticky; top: 24px; }
+.docs-settings-toggle { display: none; }
 .docs-guide-layout { max-width: 1440px; grid-template-columns: 280px minmax(0, 1fr); gap: 32px; }
 .docs-guide-sidebar { height: calc(100dvh - 128px); display: flex; flex-direction: column; gap: 20px; }
 .docs-guide-sidebar .docs-sidenav { flex: 1; min-height: 100px; overflow-y: auto; align-content: start; gap: 2px; scrollbar-width: thin; }
@@ -114,13 +131,8 @@ main { min-width: 0; }
 .docs-model-group:last-child { border-bottom: 0; padding-bottom: 0; }
 .docs-model-group h3 { margin: 0 0 10px; font-size: 16px; line-height: 24px; font-weight: 600; }
 .docs-model-ids { display: flex; flex-wrap: wrap; gap: 8px; }
-.docs-model-id.btn { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; text-align: left; }
+.docs-model-id.btn { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .docs-model-empty { margin: 20px 0 0; color: var(--docs-muted); }
-.docs-screenshots { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 5fr); align-items: start; gap: 20px; margin: 20px 0 28px; }
-.docs-screenshot { margin: 0; min-width: 0; }
-.docs-screenshot a { display: block; border-radius: 12px; overflow: hidden; }
-.docs-screenshot img { display: block; width: 100%; height: auto; }
-.docs-screenshot figcaption { margin-top: 10px; color: var(--docs-muted); font-size: 12px; line-height: 20px; }
 pre { margin: 0; padding: 16px 20px; overflow-x: auto; color: var(--docs-text); font-size: 13px; line-height: 22px; tab-size: 2; }
 pre code { white-space: pre; }
 .docs-note { margin: 12px 0 0; color: var(--docs-muted); font-size: 12px; line-height: 21px; }
@@ -153,6 +165,10 @@ td code { font-size: 12px; }
 .docs-embedded .docs-layout, .docs-embedded .docs-wrap { padding-top: 24px; }
 .docs-embedded .docs-guide-sidebar { height: calc(100dvh - 48px); }
 @media (max-width: 900px) {
+  .docs-settings-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; background: var(--docs-surface); border: 1px solid var(--docs-line); border-radius: 10px; text-align: left; overflow-wrap: anywhere; }
+  .docs-settings-toggle::after { content: ''; flex: none; width: 7px; height: 7px; border: solid var(--docs-muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: -3px 4px 0 0; }
+  .docs-settings-toggle[aria-expanded=true]::after { transform: rotate(225deg); }
+  .docs-settings-toggle[aria-expanded=false] + .docs-builder { display: none; }
   .docs-guide-layout { display: block; padding: 24px 16px 48px; }
   .docs-guide-sidebar { position: static; height: auto; margin-bottom: 28px; gap: 16px; }
   .docs-embedded .docs-guide-sidebar { height: auto; }
@@ -170,7 +186,7 @@ td code { font-size: 12px; }
   .docs-theme-toggle { width: 32px; height: 40px; }
   .docs-site-logo { width: 28px; height: 28px; }
   .docs-layout, .docs-wrap { display: block; padding: 24px 16px 48px; }
-  .docs-sidebar { position: static; margin-bottom: 24px; border-bottom: 1px solid var(--docs-line); }
+  .docs-sidebar { position: static; margin-bottom: 24px; }
   .docs-sidebar-label { display: none; }
   .docs-sidenav { display: flex; gap: 16px; overflow-x: auto; white-space: nowrap; }
   .docs-sidenav a { margin: 0; padding: 4px 0 12px; border-radius: 0; font-size: 13px; }
@@ -185,8 +201,6 @@ td code { font-size: 12px; }
   .docs-tools .input { width: 100%; }
   .docs-mobile-hint { display: block; color: var(--docs-muted); font-size: 12px; margin-bottom: 12px; }
   .docs-family { display: none; }
-  .docs-screenshots { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-  .docs-screenshot { width: 100%; max-width: 520px; margin-inline: auto; }
   th, td { padding: 12px; }
 }
 @media (max-width: 520px) {

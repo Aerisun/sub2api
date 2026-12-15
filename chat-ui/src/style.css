@@ -809,6 +809,8 @@ h2 {
   }
 }
 .brand-mark.gemini { color:#4285f4; background:#4285f430; }
+.brand-mark.minimax { background:#f23f5d24; }
+.brand-mark.poolside { background:#29a6c926; }
 .brand-mark.claude { color:#d97757; background:#d9775726; }
 .brand-mark.nvidia { color:#76b900; background:#76b90030; }
 .brand-mark.step { color:#5e9bff; background:#5e9bff30; }

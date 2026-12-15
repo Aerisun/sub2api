@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
 import math
+import mimetypes
 from pathlib import Path
 import statistics
 import time
@@ -12,7 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from ops.admin_api import ROOT, login
-from ops.web import entry_assets
+from ops.web import ENTRY_PAGES, entry_assets
 
 PUBLIC_PATHS = ('/health', '/api/v1/settings/public', '/setup/status')
 USER_PATHS = ('/api/v1/auth/me', '/api/v1/admin/dashboard/snapshot-v2',
@@ -48,7 +49,7 @@ def probe(client, url, headers=None, method='GET', expected_type=None):
 
 def check_entries(client, public_url, method='GET'):
     rows = []
-    for entry in ('index.html', 'chat-ui/index.html'):
+    for entry in ENTRY_PAGES:
         url = public_url.rstrip('/') + '/' + entry
         started = time.perf_counter()
         try:
@@ -64,7 +65,8 @@ def check_entries(client, public_url, method='GET'):
                          'total_ms': round((time.perf_counter()-started)*1000, 2)})
             continue
         for asset in assets:
-            types = ('text/css',) if asset.endswith('.css') else ('application/javascript', 'text/javascript')
+            types = (('application/javascript', 'text/javascript') if asset.endswith(('.js', '.mjs'))
+                     else (mimetypes.guess_type(asset)[0],))
             rows.append(probe(client, public_url.rstrip('/')+'/'+asset, method=method, expected_type=types))
     return rows
 

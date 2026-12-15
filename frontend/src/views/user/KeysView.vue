@@ -1034,6 +1034,8 @@
       :base-url="publicSettings?.api_base_url || ''"
       :platform="selectedKey?.group?.platform || null"
       :allow-messages-dispatch="selectedKey?.group?.allow_messages_dispatch || false"
+      :model-allowlist="groups.find(group => group.id === selectedKey?.group_id)?.model_allowlist"
+      :allowed-models="selectedKey?.allowed_models"
       @close="closeUseKeyModal"
     />
 

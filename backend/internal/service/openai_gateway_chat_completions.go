@@ -423,6 +423,9 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		proxyURL = account.Proxy.URL()
 	}
 	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+	if err != nil && resp == nil && !clientStream && !isResponsesShape {
+		resp, err = s.retryBufferedOpenAIChatAfterHTTP2Reset(ctx, upstreamReq, account, proxyURL, responsesBody, err)
+	}
 	if err != nil {
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 	}
@@ -1219,7 +1222,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 
 // writeChatCompletionsError writes an error response in OpenAI Chat Completions format.
 func writeChatCompletionsError(c *gin.Context, statusCode int, errType, message string) {
-	if writeAuxiliaryVisionStreamError(c, statusCode, errType, message) {
+	if writeChatImageStreamError(c, statusCode, errType, message, "", "") {
 		return
 	}
 	MarkResponseCommitted(c)

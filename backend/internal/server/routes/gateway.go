@@ -668,7 +668,8 @@ func compositeTargetPlatformMiddleware(resolver *service.CompositeRouteResolver)
 		// Live 入口按 session.model 分发并改写（与白名单准入、Live handler 的
 		// 解析保持一致），避免顶层 model 别名与 session 模型不一致时改错对象。
 		routePath := c.FullPath()
-		model := requestmodel.FromBodyForRoute(routePath, c.GetHeader("Content-Type"), body)
+		requestedModel := requestmodel.FromBodyForRoute(routePath, c.GetHeader("Content-Type"), body)
+		model := middleware.CanonicalClaudeCodeRouteModel(routePath, requestedModel)
 		if model != "" {
 			decision, err := resolver.Resolve(c.Request.Context(), apiKey.Group.ID, model, compositeRouteEndpointForPath(c.Request.URL.Path))
 			if err != nil {
@@ -676,13 +677,17 @@ func compositeTargetPlatformMiddleware(resolver *service.CompositeRouteResolver)
 				c.Abort()
 				return
 			}
+			forwardModel := model
 			if decision.Matched {
 				c.Request = c.Request.WithContext(service.WithCompositeRouteDecision(c.Request.Context(), decision))
-				if upstreamModel := strings.TrimSpace(decision.UpstreamModel); upstreamModel != "" && upstreamModel != model && gjson.ValidBytes(body) {
-					if _, modelPath := requestmodel.JSONModelPathForRoute(routePath, body); modelPath != "" {
-						if rewritten, rewriteErr := sjson.SetBytes(body, modelPath, upstreamModel); rewriteErr == nil {
-							body = rewritten
-						}
+				if upstreamModel := strings.TrimSpace(decision.UpstreamModel); upstreamModel != "" {
+					forwardModel = upstreamModel
+				}
+			}
+			if forwardModel != requestedModel && gjson.ValidBytes(body) {
+				if _, modelPath := requestmodel.JSONModelPathForRoute(routePath, body); modelPath != "" {
+					if rewritten, rewriteErr := sjson.SetBytes(body, modelPath, forwardModel); rewriteErr == nil {
+						body = rewritten
 					}
 				}
 			}

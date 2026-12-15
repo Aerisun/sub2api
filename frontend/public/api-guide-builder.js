@@ -1,30 +1,27 @@
 /* Parameters stay in this page; API keys are loaded from the signed-in user's account. */
 (() => {
-  document.addEventListener('DOMContentLoaded', () => {
+  function init() {
+    const sidebar = document.querySelector('.docs-guide-sidebar');
+    if (!sidebar || sidebar.querySelector('.docs-builder')) return;
     const placeholderKey = 'sk-REPLACE_WITH_YOUR_API_KEY';
-    const apiBase = '/sub2api/api/v1';
+    const apiBase = './api/v1';
     const builders = [];
     let keys = [];
+    let groups = [];
+    let publicModels;
+    let catalogRequest;
     let selectedKeyId = '';
     let keyState = 'loading';
     let loadedToken = null;
     let keyRequest = null;
     let requestVersion = 0;
     const fields = {};
-    const contextLimits = JSON.parse(document.getElementById('model-context-limits')?.textContent || '{}');
-    // The native client reserves output/compaction headroom within this model window.
-    const compactSettings = id => contextLimits[id]
-      ? {autoCompactWindow: Math.min(1000000, contextLimits[id])} : {};
     let refresh;
 
     const bashString = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
     const powershellString = value => "'" + value.replace(/'/g, "''") + "'";
     const jsonString = value => JSON.stringify(value);
-    const isEmbeddingModel = model => /embedding|(?:^|[/-])embed(?:-|$)/i.test(model);
-    const hasEffort = model => model.startsWith('claude-') || (model.startsWith('gemini-') && !model.includes('image'))
-      || model.startsWith('gpt-6') || model.startsWith('gpt-5.6')
-      || ['kimi-k3', 'kimi-k3-free', 'deepseek-v4.1-flash'].includes(model)
-      || model.toLowerCase().startsWith('nemotron-') || model.startsWith('step-');
+    const hasEffort = model => /^(claude-|gpt-6|gpt-5\.6|kimi-k3|deepseek-v4\.1-flash|nemotron-)/i.test(model);
     function authToken() {
       try { return localStorage.getItem('auth_token'); } catch { return null; }
     }
@@ -109,7 +106,7 @@
       const { section, templates } = builder;
       if (section.id === 'vision') { renderToolCode(builder); return; }
       const model = section.id === 'embedding' ? fields.embeddingModel.value
-        : (fields.model.value === 'custom' ? fields.customModel.value.trim() : fields.model.value) || builder.defaultModel;
+        : (fields.model.value === 'custom' ? fields.customModel.value.trim() : fields.model.value) || 'YOUR_MODEL_ID';
       const content = fields.content?.value ?? '';
       const imagePath = fields.image?.value.trim() || 'image.png';
       const selectedKey = keys.find(item => String(item.id) === selectedKeyId && usableKey(item));
@@ -117,51 +114,12 @@
       const selectedEffort = hasEffort(model) ? fields.effort?.value : '';
       const effort = model.startsWith('gpt-6') || model.startsWith('gpt-5.6')
         ? (selectedEffort && selectedEffort !== 'auto' ? selectedEffort : 'medium') : selectedEffort;
-      const geminiEnvironment = hasEffort(model) ? {
-        ANTHROPIC_CUSTOM_MODEL_OPTION: model,
-        CLAUDE_CODE_EFFORT_LEVEL: effort || 'low',
-        ANTHROPIC_CUSTOM_MODEL_OPTION_SUPPORTED_CAPABILITIES: 'effort,thinking,adaptive_thinking',
-        ANTHROPIC_DEFAULT_OPUS_MODEL_SUPPORTED_CAPABILITIES: 'effort,thinking,adaptive_thinking',
-        ANTHROPIC_DEFAULT_SONNET_MODEL_SUPPORTED_CAPABILITIES: 'effort,thinking,adaptive_thinking',
-        ANTHROPIC_DEFAULT_HAIKU_MODEL_SUPPORTED_CAPABILITIES: 'effort,thinking,adaptive_thinking',
-      } : {};
-      const claudeEnvironment = {
-        ANTHROPIC_API_KEY: '',
-        CLAUDE_CODE_OAUTH_TOKEN: '',
-        ANTHROPIC_CUSTOM_HEADERS: '',
-        CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1',
-        DISABLE_AUTO_COMPACT: '',
-        DISABLE_COMPACT: '',
-        CLAUDE_CODE_AUTO_COMPACT_WINDOW: '',
-        ANTHROPIC_CUSTOM_MODEL_OPTION: model,
-        ANTHROPIC_CUSTOM_MODEL_OPTION_NAME: model,
-        NO_PROXY: 'aerisun.top,localhost,127.0.0.1,::1',
-        no_proxy: 'aerisun.top,localhost,127.0.0.1,::1',
-        ...geminiEnvironment,
-        // A fixed environment effort overrides the native slider for the whole session.
-        CLAUDE_CODE_EFFORT_LEVEL: '',
-        AERISUN_CLAUDE_INITIAL_EFFORT: effort === 'max' ? 'max' : '',
-      };
-      const modelPicker = {
-        replaceBuiltInOptions: true,
-        options: [...new Set([...fields.model.options].map(option => option.value))]
-          .filter(id => id !== 'custom' && !isEmbeddingModel(id) && !id.includes('rerank') && !id.includes('image'))
-          .map(id => ({model: id, label: id, ...(id.startsWith('claude-') ? {} : {behavesAs: hasEffort(id) ? 'claude-sonnet-5' : 'claude-sonnet-4-6'})})),
-      };
       const texts = content.split(/\r?\n/).filter(line => line.trim());
       for (const [code, template] of templates) {
         const windows = code.closest('[data-command-panel]')?.dataset.commandPanel === 'windows';
         const quote = windows ? powershellString : bashString;
-        const nativeClaude = code.hasAttribute('data-native-claude');
-        const templateKey = nativeClaude && selectedKey?.group_id !== 9 ? placeholderKey : key;
-        let result = template.replace(/'(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)'/g, () => quote(templateKey))
-          .replace(/"(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)"/g, () => jsonString(templateKey));
-        if (nativeClaude) {
-          code.textContent = result;
-          code.dataset.requiresKey = String(result.includes(placeholderKey));
-          code.dataset.keyReady = String(templateKey !== placeholderKey);
-          continue;
-        }
+        let result = template.replace(/'(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)'/g, () => quote(key))
+          .replace(/"(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)"/g, () => jsonString(key));
         if (section.id === 'direct') {
           if (windows) {
             result = result.replace(/model = '[^']*'/, () => 'model = ' + quote(model))
@@ -195,92 +153,17 @@
               .replace(/input=\[[^\n]*\]/, () => 'input=[' + texts.map(jsonString).join(', ') + ']')
               .replace('api_key=os.environ["SUB2API_API_KEY"]', () => 'api_key=' + jsonString(key));
           }
-        } else if (template.trimStart().startsWith('{')) {
-          const config = JSON.parse(template);
-          if (config.env) {
-            for (const name of Object.keys(config.env)) {
-              if (name === 'ANTHROPIC_AUTH_TOKEN') config.env[name] = key;
-              if (/^(ANTHROPIC_(MODEL|DEFAULT_.*_MODEL)|CLAUDE_CODE_SUBAGENT_MODEL)$/.test(name)) config.env[name] = model;
-            }
-            if (effort) config.env.CLAUDE_CODE_EFFORT_LEVEL = effort;
-            Object.assign(config.env, geminiEnvironment);
-            if (section.id === 'claude' || section.id === 'vscode') {
-              Object.assign(config.env, claudeEnvironment);
-              config.model = model;
-              config.autoCompactEnabled = true;
-              delete config.autoCompactWindow;
-              config.modelPicker = modelPicker;
-              config.modelSettings = Object.fromEntries(modelPicker.options
-                .map(option => [option.model, {...compactSettings(option.model), ...(hasEffort(option.model) ? {
-                  effortLevel: option.model === model && ['low', 'medium', 'high', 'xhigh'].includes(effort) ? effort : 'low', maxEffortLevel: 'max'} : {})}]));
-            }
-          }
-          if (section.id === 'vscode') {
-            for (const variable of config['claudeCode.environmentVariables'] || []) {
-              if (variable.name === 'ANTHROPIC_AUTH_TOKEN') variable.value = key;
-              if (/^(ANTHROPIC_(MODEL|DEFAULT_.*_MODEL)|CLAUDE_CODE_SUBAGENT_MODEL)$/.test(variable.name)) variable.value = model;
-            }
-            if (config['claudeCode.environmentVariables']) {
-              delete config['claudeCode.selectedModel'];
-              config['claudeCode.environmentVariables'].push(...Object.entries(claudeEnvironment).map(([name, value]) => ({name, value})));
-              for (const variable of config['claudeCode.environmentVariables']) {
-                if (variable.name === 'CLAUDE_CODE_EFFORT_LEVEL') variable.value = claudeEnvironment.CLAUDE_CODE_EFFORT_LEVEL;
-              }
-            }
-          }
-          if (section.id === 'opencode') {
-            config.model = 'aerisun/' + model;
-            const selected = config.provider?.aerisun?.models?.[model];
-            if (selected && hasEffort(model)) selected.options = {...selected.options, reasoningEffort: effort || 'low'};
-          }
-          result = JSON.stringify(config, null, 2);
-        } else {
-          result = result.replace(/((?:export |\$env:)(?:ANTHROPIC_(?:MODEL|DEFAULT_\w+_MODEL)|CLAUDE_CODE_SUBAGENT_MODEL)\s*=\s*)'[^']*'/g,
-            (_, prefix) => prefix + quote(model));
-          if (section.id === 'python' || (section.id === 'vision' && code.id !== 'image-generation-code')) {
-            result = result.replace(/model="[^"]*"/, () => 'model=' + jsonString(model))
-              .replace(/image_path = Path\("[^"]*"\)/, () => 'image_path = Path(' + jsonString(imagePath) + ')');
-            result = result.replace(/"(content|text)": "[^"\n]*"/g, (_, name) => jsonString(name) + ': ' + jsonString(content));
-            // Each downloadable Python example uses the key selected in its own section.
-            result = result.replace('api_key=os.environ["SUB2API_API_KEY"]', () => 'api_key=' + jsonString(key));
-          }
-          if (section.id === 'codex') {
-            result = result.replace(/^model = "[^"]*"/m, () => 'model = ' + jsonString(model));
-            if (effort) {
-              result = result.replace(/^(?:model_reasoning_effort|plan_mode_reasoning_effort) = "[^"]*"$/gm,
-                line => line.slice(0, line.indexOf('=')) + '= ' + jsonString(effort));
-            } else {
-              result = result.replace(/^(?:model_reasoning_effort|plan_mode_reasoning_effort) = "[^"]*"\n?/gm, '');
-            }
-            if (/^codex(?: --model [^\n]+)?$/.test(template)) {
-              result = 'codex --model ' + quote(model) + (content ? ' ' + quote(content) : '');
-            }
-          }
-          if (section.id === 'claude' && content) {
-            result = result.replace(/(claude --dangerously-skip-permissions)$/, () => 'claude --dangerously-skip-permissions ' + quote(content));
-          }
-          if (section.id === 'vision' && code.id.startsWith('codex-image-')) {
-            result = (windows ? '$env:SUB2API_API_KEY = ' : 'export SUB2API_API_KEY=') + quote(key)
-              + '\n\ncodex --model ' + quote(model) + ' --image ' + quote(imagePath) + ' ' + quote(content);
-          }
-          if (section.id === 'vision' && code.id === 'image-generation-code') {
-            result = result.replace(/prompt="[^"\n]*"/, () => 'prompt=' + jsonString(content));
-          }
+        } else if (section.id === 'python') {
+          result = result.replace(/model="[^"]*"/, () => 'model=' + jsonString(model))
+            .replace(/image_path = Path\("[^"]*"\)/, () => 'image_path = Path(' + jsonString(imagePath) + ')');
+          result = result.replace(/"(content|text)": "[^"\n]*"/g, (_, name) => jsonString(name) + ': ' + jsonString(content));
+          result = result.replace('api_key=os.environ["SUB2API_API_KEY"]', () => 'api_key=' + jsonString(key));
         }
         if (effort && section.id === 'direct' && windows) {
           result = result.replace(/(model = '[^']*')/, '$1\n  reasoning_effort = ' + quote(effort));
         }
         if (effort && section.id === 'python') {
           result = result.replace(/(model="[^"]*",)/, '$1\n    reasoning_effort=' + jsonString(effort) + ',');
-        }
-        if (section.id === 'claude' && ['claude-code', 'claude-windows-code'].includes(code.id)) {
-          if (hasEffort(model)) {
-            const initialEffort = ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) ? effort : 'low';
-            result = result.replace('claude --dangerously-skip-permissions', 'claude --effort ' + initialEffort + ' --dangerously-skip-permissions');
-          }
-          const variables = Object.entries(claudeEnvironment).map(([name, value]) =>
-            (windows ? '$env:' + name + ' = ' : 'export ' + name + '=') + quote(value)).join('\n');
-          if (variables) result = variables + '\n' + result;
         }
         code.textContent = result;
         code.dataset.requiresKey = String(result.includes(placeholderKey) || result.includes('你的本站密钥'));
@@ -309,7 +192,41 @@
       select.value = selectedKeyId;
       select.disabled = keyState !== 'ready' || !usable.length;
       refresh.disabled = keyState === 'loading';
-      builders.forEach(renderCode);
+      updateCatalog();
+      renderAll();
+    }
+
+    // The bundled catalog, examples and search work immediately, even offline.
+    // Fetch only group permissions or public metadata, never send a key to query models.
+    async function loadCatalog(token, version) {
+      catalogRequest?.abort();
+      const controller = new AbortController();
+      catalogRequest = controller;
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      try {
+        const response = await fetch(apiBase + (token ? '/groups/available' : '/model-plaza'), {
+          headers: token ? { Authorization: 'Bearer ' + token } : {},
+          signal: controller.signal, credentials: 'same-origin',
+        });
+        if (!response.ok) return;
+        const payload = await response.json();
+        if (payload.code !== 0 || version !== requestVersion || authToken() !== token) return;
+        if (token) {
+          if (!Array.isArray(payload.data)) return;
+          groups = payload.data;
+        } else {
+          const models = payload.data?.groups?.find(group => group.id === 9)?.models;
+          if (!models?.length) return;
+          publicModels = models.map(item => item.name);
+          // The plaza bills the image tool as one entry, the guide lists its individual IDs.
+          if (publicModels.includes('image_generation')) publicModels.push(...modelsByKind('image'));
+        }
+        if (updateCatalog()) renderAll();
+      } catch {
+        // An unavailable catalog must not interrupt the independent key picker.
+      } finally {
+        clearTimeout(timeout);
+      }
     }
 
     async function loadKeys() {
@@ -318,15 +235,17 @@
       keyRequest = null;
       const token = authToken();
       const previousSelection = token === loadedToken ? selectedKeyId : '';
+      if (token !== loadedToken) groups = [];
       loadedToken = token;
       keys = [];
       selectedKeyId = '';
       keyState = token ? 'loading' : 'login';
       updateKeys();
+      loadCatalog(token, version);
       if (!token) return;
       const controller = new AbortController();
       keyRequest = controller;
-      const timeout = setTimeout(() => controller.abort(), 15000);
+      const timeout = setTimeout(() => controller.abort(), 7000);
       try {
         const items = [];
         for (let page = 1; ; page++) {
@@ -363,16 +282,108 @@
       }
     }
 
-    const sidebar = document.querySelector('.docs-guide-sidebar');
-    if (!sidebar) return;
-    const catalog = [...document.querySelectorAll('[data-model-id]')].map(button => button.dataset.modelId);
+    const catalog = [...document.querySelectorAll('[data-model-id]')];
+    const published = new Set(catalog.map(button => button.dataset.modelId.toLowerCase()));
+    const toolIds = new Set(['image_generation', 'image_recognition', 'web_search']);
+    const modelsByKind = kind => catalog.filter(button => button.dataset.modelKind === kind).map(button => button.dataset.modelId);
+    const search = document.getElementById('models-search');
+    function filterCatalog() {
+      const term = search.value.trim().toLowerCase();
+      let matches = 0;
+      for (const group of document.querySelectorAll('.docs-model-group')) {
+        const family = group.querySelector('h3').textContent.toLowerCase();
+        let visible = 0;
+        for (const button of group.querySelectorAll('[data-model-id]')) {
+          const { modelId, modelKind, excluded } = button.dataset;
+          const keywords = family === 'openai' ? 'openai codex' : family;
+          button.hidden = excluded === 'true' || !(keywords + ' ' + modelKind + ' ' + modelId.toLowerCase()).includes(term);
+          if (!button.hidden) visible++;
+        }
+        group.hidden = !visible;
+        matches += visible;
+      }
+      document.getElementById('models-count').textContent = matches + ' 个模型';
+      document.getElementById('models-empty').hidden = matches !== 0;
+    }
+    search.addEventListener('input', filterCatalog);
+
+    const matchesModel = (model, names) => names.some(name => {
+      const id = model.toLowerCase();
+      const pattern = name.toLowerCase();
+      return pattern.endsWith('*') ? id.startsWith(pattern.slice(0, -1)) : id === pattern;
+    });
+    let catalogSignature;
+    function addNewModels(ids) {
+      // New chat IDs can appear between releases. Only exact model IDs belong in examples.
+      const added = new Set();
+      const extras = document.createElement('div');
+      extras.className = 'docs-model-group';
+      extras.innerHTML = '<h3>其他模型</h3><div class="docs-model-ids"></div>';
+      for (const id of ids) {
+        const name = id.toLowerCase();
+        if (published.has(name) || toolIds.has(name) || added.has(name) ||
+            !/^[a-z0-9][a-z0-9._:/-]{0,199}$/.test(name)) continue;
+        const button = catalog[0].cloneNode(false);
+        button.dataset.modelId = button.dataset.copy = button.textContent = id;
+        button.dataset.modelKind = name.startsWith('gpt-realtime-') ? 'realtime'
+          : name.startsWith('gpt-image-') ? 'image' : name.includes('-rerank-') ? 'rerank'
+          : /embedding|-embed-/.test(name) ? 'embedding' : 'chat';
+        button.setAttribute('aria-label', '复制 ' + id);
+        extras.lastElementChild.append(button);
+        added.add(name);
+      }
+      if (added.size) {
+        extras.dataset.additional = 'true';
+        document.querySelector('.docs-model-catalog').append(extras);
+      }
+    }
+
+    function updateCatalog() {
+      const selected = keys.find(item => String(item.id) === selectedKeyId && usableKey(item));
+      const access = selected ? groups.filter(group => group.id === selected.group_id) : groups;
+      const restricted = access.length > 0 && access.every(group => group.model_allowlist?.enabled);
+      const permitted = restricted ? access.flatMap(group => group.model_allowlist.models) : publicModels;
+      const allowed = selected?.allowed_models;
+      const scope = document.getElementById('models-scope');
+      scope.textContent = restricted || allowed?.length
+        ? (selected ? '当前密钥的模型目录。' : '当前账号的模型目录。')
+        : '公开模型目录，实际可用范围以密钥权限为准。';
+      const signature = JSON.stringify([permitted, allowed]);
+      if (signature === catalogSignature) return false;
+      catalogSignature = signature;
+      document.querySelector('.docs-model-group[data-additional]')?.remove();
+      if (permitted) addNewModels(permitted);
+      const previous = fields.model.value;
+      fields.model.replaceChildren();
+      for (const group of document.querySelectorAll('.docs-model-group')) {
+        const options = document.createElement('optgroup');
+        options.label = group.querySelector('h3').textContent;
+        for (const button of group.querySelectorAll('[data-model-id]')) {
+          const { modelId, modelKind } = button.dataset;
+          const included = !permitted || matchesModel(modelId, permitted);
+          const keyAllows = !allowed?.length || matchesModel(modelId, allowed)
+            || (modelKind === 'image' && allowed.includes('image_generation'));
+          button.dataset.excluded = String(!included || !keyAllows);
+          if (included && keyAllows && modelKind === 'chat') options.append(new Option(modelId, modelId));
+        }
+        if (options.children.length) fields.model.append(options);
+      }
+      fields.model.append(new Option('自定义模型 ID…', 'custom'));
+      const preferred = previous || 'gpt-6-sol';
+      if ([...fields.model.options].some(option => option.value === preferred)) fields.model.value = preferred;
+      fields.customModel.hidden = fields.model.value !== 'custom';
+      filterCatalog();
+      return true;
+    }
+
     for (const section of document.querySelectorAll('[data-guide-builder]')) {
-      builders.push({ section, defaultModel: catalog.includes('gpt-6-sol') ? 'gpt-6-sol' : catalog[0],
+      builders.push({ section,
         templates: [...section.querySelectorAll('pre code[id]:not([data-static-example])')].map(code => [code, code.textContent]),
       });
     }
     const form = document.createElement('form');
     form.className = 'docs-builder';
+    form.id = 'guide-settings';
     form.setAttribute('aria-label', '全局配置');
     form.innerHTML = '<div class="docs-builder-fields"></div>';
     const grid = form.firstElementChild;
@@ -392,19 +403,6 @@
       return wrapper;
     }
     const modelField = field('model', '模型', 'select');
-    for (const group of document.querySelectorAll('.docs-model-group')) {
-      const options = document.createElement('optgroup');
-      options.label = group.querySelector('h3').textContent;
-      for (const button of group.querySelectorAll('[data-model-id]')) {
-        const model = button.dataset.modelId;
-        if (!isEmbeddingModel(model) && !model.includes('rerank') && !model.includes('image')) options.append(new Option(model, model));
-      }
-      if (options.children.length) fields.model.append(options);
-    }
-    fields.model.append(new Option('自定义模型 ID…', 'custom'));
-    const codexGuideDefault = location.hash === '#codex' && catalog.includes('gpt-6.1-sol');
-    fields.model.value = codexGuideDefault ? 'gpt-6.1-sol'
-      : fields.model.options[0].value;
     const customModel = document.createElement('input');
     customModel.className = 'input docs-builder-custom-model';
     customModel.id = 'guide-custom-model';
@@ -415,15 +413,15 @@
     customModel.hidden = true;
     fields.customModel = customModel;
     modelField.append(customModel);
+    updateCatalog();
     const effortField = field('effort', '思考强度', 'select');
     for (const [value, label] of [['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '超高'], ['max', '最大']]) {
       fields.effort.append(new Option(label, value));
     }
-    fields.effort.value = codexGuideDefault ? 'xhigh'
-      : fields.model.value.startsWith('gpt-') && !fields.model.value.startsWith('gpt-6.2-') ? 'medium' : 'low';
+    fields.effort.value = fields.model.value.startsWith('gpt-') && !fields.model.value.startsWith('gpt-6.2-') ? 'medium' : 'low';
     effortField.hidden = !hasEffort(fields.model.value);
     const embeddingField = field('embeddingModel', '向量模型', 'select');
-    for (const model of catalog.filter(isEmbeddingModel)) fields.embeddingModel.append(new Option(model, model));
+    for (const model of modelsByKind('embedding')) fields.embeddingModel.append(new Option(model, model));
     if (!fields.embeddingModel.options.length) fields.embeddingModel.append(new Option('nemotron-3.5-embed-8b', 'nemotron-3.5-embed-8b'));
     embeddingField.hidden = true;
     const toolField = field('tool', '工具', 'select');
@@ -456,7 +454,8 @@
     fields.image.value = 'image.png';
     imageField.hidden = true;
     const imageModelField = field('imageModel', '图片模型', 'select');
-    for (const model of ['gpt-image-2.5-flare','gpt-image-2.5-sunburst','gpt-image-2']) fields.imageModel.append(new Option(model,model));
+    for (const model of modelsByKind('image')) fields.imageModel.append(new Option(model,model));
+    fields.imageModel.value = 'gpt-image-2.5-flare';
     imageModelField.hidden = true;
     const imageSizeField = field('imageSize', '图片规格', 'select');
     for (const value of ['1K','2K','4K']) fields.imageSize.append(new Option(value,value));
@@ -473,15 +472,22 @@
     const toolParams = [imageModelField, imageSizeField, imagePromptField, toolImageField, imageTaskField, searchWordsField];
     for (const el of toolParams) el.hidden = true;
     for (const el of toolParams.slice(2)) el.classList.add('docs-builder-wide');
-    sidebar.append(form);
+    const toggleSettings = document.createElement('button');
+    toggleSettings.type = 'button';
+    toggleSettings.className = 'docs-settings-toggle';
+    toggleSettings.setAttribute('aria-controls', form.id);
+    toggleSettings.setAttribute('aria-expanded', 'false');
+    toggleSettings.addEventListener('click', () => {
+      toggleSettings.setAttribute('aria-expanded', String(toggleSettings.getAttribute('aria-expanded') !== 'true'));
+    });
+    sidebar.append(toggleSettings, form);
     const modelEfforts = new Map([[fields.model.value, fields.effort.value]]);
     let previousModel = fields.model.value;
     const renderAll = () => {
       const model = fields.model.value === 'custom' ? fields.customModel.value.trim() : fields.model.value;
       if (model !== previousModel) {
         modelEfforts.set(previousModel, fields.effort.value);
-        const defaultEffort = model === 'gpt-6.1-sol' && location.hash === '#codex' ? 'xhigh'
-          : model.startsWith('gpt-') && !model.startsWith('gpt-6.2-') ? 'medium' : 'low';
+        const defaultEffort = model.startsWith('gpt-') && !model.startsWith('gpt-6.2-') ? 'medium' : 'low';
         fields.effort.value = modelEfforts.get(model) || defaultEffort;
         previousModel = model;
       }
@@ -491,7 +497,7 @@
     };
     form.addEventListener('submit', event => event.preventDefault());
     function renderInput(event) {
-      if (![fields.key, fields.tool, fields.realtimeModel].includes(event.target)) renderAll();
+      if (![fields.key, fields.model, fields.tool, fields.realtimeModel].includes(event.target)) renderAll();
     }
     form.addEventListener('input', renderInput);
     fields.tool.addEventListener('change', () => {
@@ -546,10 +552,12 @@
       toolImageField.hidden = !toolControlsVisible || tool !== 'image_recognition';
       imageTaskField.hidden = !toolControlsVisible || tool !== 'image_generation';
       searchWordsField.hidden = !toolControlsVisible || tool !== 'web_search';
-      modelField.hidden = ['embedding', 'rerank', 'vision'].includes(active.id);
-      contentField.hidden = active.id === 'rerank' || active.id === 'vision';
+      const clientSetup = active.dataset.guideBuilder === 'client';
+      modelField.hidden = clientSetup || ['embedding', 'rerank', 'vision'].includes(active.id);
+      contentField.hidden = clientSetup || active.id === 'rerank' || active.id === 'vision';
       const currentModel = fields.model.value === 'custom' ? fields.customModel.value.trim() : fields.model.value;
-      effortField.hidden = ['rerank', 'embedding', 'vision'].includes(active.id) || !hasEffort(currentModel);
+      toggleSettings.textContent = clientSetup ? '选择密钥' : '配置模型与密钥' + (currentModel ? ' · ' + currentModel : '');
+      effortField.hidden = clientSetup || ['rerank', 'embedding', 'vision'].includes(active.id) || !hasEffort(currentModel);
       embeddingField.hidden = active.id !== 'embedding';
       imageField.hidden = true;
       contentField.querySelector('label').textContent = active.id === 'embedding' ? '文本（每行一条）' : '内容';
@@ -568,17 +576,21 @@
     }
     mobileToolSwitch?.addEventListener('input', renderInput);
     mobileTools.addEventListener('change', placeToolSwitch);
-    window.addEventListener('hashchange', openToolFromHash);
+    window.addEventListener('hashchange', () => {
+      openToolFromHash();
+      updateActiveSection();
+    });
     placeToolSwitch();
-    if (isRealtimeHash() && realtimeModels.length) openToolFromHash();
-    else renderAll();
     loadKeys();
+    if (isRealtimeHash() && realtimeModels.length) openToolFromHash();
     window.addEventListener('storage', event => {
       if (event.key === 'auth_token' || event.key === 'auth_user' || event.key === null) loadKeys();
     });
     window.addEventListener('focus', () => { if (!keyRequest && authToken() !== loadedToken) loadKeys(); });
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && (authToken() !== loadedToken || keyState !== 'ready')) loadKeys();
+      if (!document.hidden && (authToken() !== loadedToken || keyState === 'error')) loadKeys();
     });
-  });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
+  else init();
 })();

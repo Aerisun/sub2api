@@ -1,11 +1,27 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import catalog from "../../frontend/src/config/aerisunModels.json" with { type: "json" };
+import { providerIcons } from "./provider-icons.ts";
 import {
   modelProfile,
   reasoningParams,
   validEffort,
   chatParams,
 } from "./model-settings.ts";
+test("every catalog model has a local provider logo, independent of reasoning support", () => {
+  for (const model of [...Object.keys(catalog), "gpt-realtime-2.1-mini", "nvidia/nemotron-3-ultra"]) {
+    const { color } = modelProfile(model);
+    assert.ok(providerIcons[color]?.paths[0]?.startsWith("M"), model);
+  }
+  for (const model of ["gemini-4-carbon", "google/Gemini-4-Neon", "gemini-4-neon-cc-format"]) {
+    assert.equal(modelProfile(model).brand, "Gemini");
+    assert.equal(modelProfile(model).color, "gemini");
+    assert.deepEqual(chatParams(model, "high"), {});
+  }
+  assert.equal(modelProfile("poolside/laguna-xs-2.1").color, "poolside");
+  assert.equal(modelProfile("minimax-m3.1-flash").color, "minimax");
+  assert.equal(modelProfile("future-tier").color, "other");
+});
 test("Lightning defaults to a direct answer and respects a saved thinking tier", () => {
   assert.deepEqual(chatParams("nemotron-3.5-lightning"), {reasoning_effort:"none", thinking:{type:"disabled"}});
   assert.deepEqual(chatParams("nemotron-3.5-lightning", "high"), {reasoning_effort:"high", thinking:{type:"enabled"}});

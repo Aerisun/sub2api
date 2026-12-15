@@ -13,6 +13,8 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 from ops.admin_api import ROOT
 
+ENTRY_PAGES = ('index.html', 'chat-ui/index.html', 'api-guide.html')
+
 
 class EntryAssets(HTMLParser):
     def __init__(self):
@@ -21,9 +23,9 @@ class EntryAssets(HTMLParser):
 
     def handle_starttag(self, tag, attributes):
         attributes = dict(attributes)
-        if tag == 'script' and attributes.get('src'):
+        if tag in ('script', 'img') and attributes.get('src'):
             self.paths.append(attributes['src'])
-        elif tag == 'link' and attributes.get('rel') in ('modulepreload', 'stylesheet'):
+        elif tag == 'link' and attributes.get('rel') in ('modulepreload', 'stylesheet', 'icon'):
             self.paths.append(attributes.get('href', ''))
 
 
@@ -58,13 +60,13 @@ def entry_assets(html, entry_url, public_url):
 def validate_bundle(directory, public_url):
     root = Path(directory).resolve()
     files = []
-    for entry in ('index.html', 'chat-ui/index.html'):
+    for entry in ENTRY_PAGES:
         url = public_url.rstrip('/') + '/' + entry
         paths = entry_assets((root/entry).read_text(), url, public_url)
         for relative in paths:
             path = (root/relative).resolve()
             if not path.is_relative_to(root) or not path.is_file() or path.stat().st_size == 0:
-                raise ValueError('Entry asset is missing or empty')
+                raise ValueError(f'Entry asset is missing or empty: {entry} -> {relative}')
         files.extend(paths)
     return sorted(set(files))
 

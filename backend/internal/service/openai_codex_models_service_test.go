@@ -161,6 +161,20 @@ func newCodexCatalogMappedAccount(
 	return account
 }
 
+func TestCodexPickerExcludesRetrievalAndTools(t *testing.T) {
+	t.Parallel()
+
+	ids := []string{"nemotron-3.5-embed-8b", "nvidia/nemotron-3.5-rerank-8b",
+		"text-embedding-3-small", "BAAI/bge-reranker-v2-m3", "web_search",
+		"gpt-6-sol", "nemotron-3-ultra", "DeepSeek-V4.1-Flash-1017"}
+	group := &Group{Platform: PlatformComposite, ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: ids}}
+	require.Equal(t, ids, group.ModelAllowlist.FilterForListing(ids))
+	require.Equal(t, ids[5:], FilterCodexModelIDsForGroup(ids, group))
+	body, err := BuildCodexModelsManifest(ids)
+	require.NoError(t, err)
+	require.Equal(t, ids[5:], codexManifestModelSlugs(t, body))
+}
+
 func TestFilterCodexModelIDsForGroupOmitsWildcardKeys(t *testing.T) {
 	t.Parallel()
 
@@ -423,6 +437,23 @@ func TestNewConfiguredCodexModelDescriptorUsesProviderMetadataAndSafeFallback(t 
 	require.NotEmpty(t, custom.ModelMessages.InstructionsTemplate)
 	require.Equal(t, "auto", custom.DefaultReasoningSummary)
 	require.Equal(t, configuredCodexTruncationPolicy{Mode: "bytes", Limit: 10_000}, custom.TruncationPolicy)
+}
+
+func TestBuildCodexModelsManifestUsesPickerOrderAndNames(t *testing.T) {
+	ids := []string{"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "DeepSeek-V4.1-Flash-1017"}
+	body, err := BuildCodexModelsManifest(ids)
+	require.NoError(t, err)
+	var manifest struct {
+		Models []configuredCodexModelDescriptor `json:"models"`
+	}
+	require.NoError(t, json.Unmarshal(body, &manifest))
+	require.Len(t, manifest.Models, len(ids))
+	names := []string{"GPT-6.3 Astra", "GPT-6.2 Sol", "GPT-6.2 Astra", "DeepSeek V4.1 Flash"}
+	for i, model := range manifest.Models {
+		require.Equal(t, ids[i], model.Slug)
+		require.Equal(t, names[i], model.DisplayName)
+		require.Equal(t, configuredCodexModelPriority+i, model.Priority)
+	}
 }
 
 func TestBuildCodexModelsManifestUsesGPT6AstraInstructions(t *testing.T) {

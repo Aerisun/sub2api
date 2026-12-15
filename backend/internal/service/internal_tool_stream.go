@@ -55,7 +55,9 @@ func auxiliaryVisionProgress(ctx context.Context) func(string) {
 }
 
 func writeInternalVisionToolEvent(c *gin.Context, event InternalToolEvent) {
-	if c == nil {
+	// The browser's own chat endpoint understands these progress events.
+	// Standards-based API clients get the normal SSE dialect and comments.
+	if c == nil || c.Request == nil || c.Request.URL.Path != "/api/v1/chat/completions" {
 		return
 	}
 	value, exists := c.Get(openAICompactSSEKeepaliveKey)

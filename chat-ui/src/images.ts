@@ -98,6 +98,8 @@ export async function supplyGenerationImages(generationID: string, request: Gene
 
 export function supportsImages(model: string): boolean {
   const name = model.toLowerCase().split("/").at(-1) || "";
+  // Old conversations retain the image policy of their original model IDs.
+  if (["nemotron-3.5", "qwen3.8-max", "deepseek-v4.1-flash"].includes(name)) return true;
   const entry = Object.entries(catalog).find(([id]) => id.toLowerCase() === name)?.[1];
   return entry && "modalities" in entry ? entry.modalities?.input?.includes("image") ?? false : false;
 }
@@ -105,7 +107,8 @@ export function supportsImages(model: string): boolean {
 // browser-only originals inline without persisting a second copy.
 export function usesStoredImages(model: string): boolean {
   const name = model.toLowerCase().split("/").at(-1) || "";
-  return supportsImages(model) && !["nemotron-3.5"].includes(name);
+  return supportsImages(model) && (name.startsWith("gpt-") ||
+    ["qwen3.8-flash", "qwen3.8-max", "deepseek-v4.1-flash"].includes(name));
 }
 export function toChatMessages(items: { role: "user" | "assistant"; content: string; images?: ChatImage[]; reasoning?: string; error?: string }[]) {
   let latestUser = -1;

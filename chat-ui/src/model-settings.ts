@@ -1,3 +1,5 @@
+import type { ProviderIconKey } from "./provider-icons";
+
 export type Effort =
   | "default"
   | "auto"
@@ -11,8 +13,7 @@ export type ChatServiceTier = "fast" | "ultrafast";
 
 export type ModelProfile = {
   brand: string;
-  mark: string;
-  color: string;
+  color: ProviderIconKey | "other";
   efforts: Effort[];
   alwaysThinking: boolean;
   note?: string;
@@ -31,15 +32,39 @@ export const effortDetails: Record<
   xhigh: { label: "超高", description: "充分推理，适合代码与难题" },
   max: { label: "最大", description: "最深入推理，耗时可能增加" },
 };
+// Brand recognition is deliberately independent of supported reasoning controls.
+// New versions inherit the logo without sending unverified API parameters.
+const providers: [string, string, ProviderIconKey][] = [
+  ["gpt-", "OpenAI", "openai"],
+  ["claude-", "Claude", "claude"],
+  ["gemini-", "Gemini", "gemini"],
+  ["glm-", "GLM", "glm"],
+  ["deepseek-", "DeepSeek", "deepseek"],
+  ["qwen", "Qwen", "qwen"],
+  ["kimi-", "Kimi", "kimi"],
+  ["nemotron-", "NVIDIA", "nvidia"],
+  ["step-", "StepFun", "step"],
+  ["minimax-", "MiniMax", "minimax"],
+  ["laguna-", "Poolside", "poolside"],
+];
+
+export function modelProfile(model: string = ""): ModelProfile {
+  const name = model.trim().toLowerCase().split("/").at(-1) || "";
+  const provider = providers.find(([prefix]) => name.startsWith(prefix));
+  return {
+    brand: provider?.[1] ?? "其他模型",
+    color: provider?.[2] ?? "other",
+    ...modelControls(name),
+  };
+}
+
 // Native provider tiers, rather than every alias accepted by the gateway.
 // Sources and the gateway's provider-specific mappings are recorded in README.
-export function modelProfile(model: string = ""): ModelProfile {
-  const name = model.toLowerCase().split("/").at(-1) || "";
+function modelControls(name: string): Omit<ModelProfile, "brand" | "color"> {
   if (name.startsWith("claude-")) {
     const supportsEffort = /^claude-(?:sonnet-4-6|opus-4-6-thinking)$/.test(name);
     const alwaysThinking = name === "claude-opus-4-6-thinking";
     return {
-      brand: "Claude", mark: "C", color: "claude",
       family: supportsEffort ? "claude" : "unknown",
       efforts: supportsEffort
         ? [...(alwaysThinking ? [] : ["none" as Effort]), "low", "medium", "high", "xhigh", "max", "auto"]
@@ -47,21 +72,16 @@ export function modelProfile(model: string = ""): ModelProfile {
       alwaysThinking,
     };
   }
-  if (name === "glm-5.3-flash")
-    return {
-      brand: "GLM", mark: "G", color: "glm", family: "unknown",
-      efforts: [], alwaysThinking: false,
-    };
   if (name === "gemini-3.8-flash")
     return {
-      brand: "Gemini", mark: "G", color: "gemini", family: "gemini",
+      family: "gemini",
       efforts: ["low", "medium", "high", "auto"],
       alwaysThinking: true,
     };
   if (/^gpt-(6(?:\.1)?-(?:astra|sol|luna)|6\.2-(?:astra|sol)|6\.3-astra|6\.1-terra|5\.6-(?:sol|terra|luna))(?:-|$)/.test(name)) {
     const alwaysThinking = /^gpt-(6-astra|6\.1-sol|6\.2-(?:astra|sol)|6\.3-astra)(?:-|$)/.test(name);
     return {
-      brand: "OpenAI", mark: "O", color: "openai", family: "codex",
+      family: "codex",
       efforts: [...(alwaysThinking ? [] : ["none" as Effort]), "low", "medium", "high", "xhigh", "max"],
       alwaysThinking,
       note: "显示模型返回的思考摘要；较高强度可能耗时更长。",
@@ -69,9 +89,6 @@ export function modelProfile(model: string = ""): ModelProfile {
   }
   if (/^gemini-web-(flash-lite|flash|pro|argon)$/.test(name))
     return {
-      brand: "Gemini",
-      mark: "G",
-      color: "gemini",
       efforts: ["low", "high"],
       alwaysThinking: true,
       family: "gemini-web",
@@ -79,46 +96,33 @@ export function modelProfile(model: string = ""): ModelProfile {
     };
   if (/^qwen3\.8-(flash|max)(?:-|$)/.test(name))
     return {
-      brand: "Qwen",
-      mark: "Q",
-      color: "qwen",
       efforts: ["none", "low", "medium", "xhigh"],
       alwaysThinking: false,
       family: "qwen",
     };
   if (/^kimi-k3(?:-|$)/.test(name))
     return {
-      brand: "Kimi",
-      mark: "K",
-      color: "kimi",
       efforts: ["low", "high", "max"],
       alwaysThinking: true,
       family: "kimi",
     };
   if (/^deepseek-v4\.1-flash(?:-|$)/.test(name))
     return {
-      brand: "DeepSeek",
-      mark: "D",
-      color: "deepseek",
       efforts: ["none", "low", "high", "max"],
       alwaysThinking: false,
       family: "deepseek",
     };
   if (/^nemotron-3/.test(name)) return {
-    brand: "NVIDIA", mark: "N", color: "nvidia",
     efforts: ["none", "low", "medium", "high", "xhigh", "max"],
     alwaysThinking: false, family: "nemotron",
     note: "通过思考预算调节深度，较高档位可能耗时更长。",
   };
   if (/^step-5(?:-|$)/.test(name)) return {
-    brand: "StepFun", mark: "S", color: "step", efforts: [],
+    efforts: [],
     alwaysThinking: true, family: "unknown",
     note: "此模型始终思考，当前渠道未开放强度调节。",
   };
   return {
-    brand: model.split("-")[0] || "AI",
-    mark: "✦",
-    color: "other",
     efforts: [],
     alwaysThinking: false,
     family: "unknown",

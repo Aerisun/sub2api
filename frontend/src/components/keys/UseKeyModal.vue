@@ -185,9 +185,6 @@
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                 {{ t('keys.useKeyModal.codexModelCatalog.description') }}
               </p>
-              <p class="mt-1 truncate font-mono text-xs text-gray-700 dark:text-gray-300">
-                {{ codexModelCatalogPath }}
-              </p>
             </div>
             <button
               v-if="codexModelManifestState === 'ready'"
@@ -262,9 +259,8 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import { fetchCodexModelsManifest } from '@/api/codex'
-import type { GroupPlatform } from '@/types'
+import type { GroupPlatform, ModelAllowlist } from '@/types'
 import aerisunModels from '@/config/aerisunModels.json'
-const compositeDefaultModel = Object.keys(aerisunModels)[0] || ''
 import { claudeStreamingSetupCommand } from '@/utils/claudeStreaming'
 import {
   findCodexCatalogModel,
@@ -279,6 +275,8 @@ interface Props {
   baseUrl: string
   platform: GroupPlatform | null
   allowMessagesDispatch?: boolean
+  modelAllowlist?: ModelAllowlist
+  allowedModels?: string[] | null
 }
 
 interface Emits {
@@ -301,6 +299,20 @@ interface FileConfig {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
+const compositeModels = computed(() => {
+  const group = props.modelAllowlist
+  const allowed = props.allowedModels?.map(id => id.toLowerCase())
+  return Object.fromEntries(Object.entries(aerisunModels).filter(([name]) => {
+    const id = name.toLowerCase()
+    if (allowed?.length && !allowed.includes(id)) return false
+    return !group?.enabled || group.models.some(value => {
+      const rule = value.toLowerCase()
+      return rule.endsWith('*') ? id.startsWith(rule.slice(0, -1)) : id === rule
+    })
+  }))
+})
+const compositeDefaultModel = computed(() => Object.keys(compositeModels.value)[0] || '')
+
 const { t } = useI18n()
 const { copyToClipboard: clipboardCopy } = useClipboard()
 
@@ -321,12 +333,6 @@ const showCodexModelCatalog = computed(() =>
   (activeClientTab.value === 'codex' ||
     (props.platform === 'openai' && activeClientTab.value === 'codex-ws'))
 )
-
-const codexModelCatalogPath = computed(() => {
-  const isWindows = activeTab.value === 'windows'
-  const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
-  return joinConfigPath(configDir, 'codex-models.json', isWindows)
-})
 
 const codexManifestContext = computed(() => {
   if (!showCodexModelCatalog.value) return ''
@@ -827,34 +833,48 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
       content = ''
   }
 
+  const models = compositeModels.value
+  const aliasPrefix = 'sub2api-anthropic-'
+  const publicModels = props.allowedModels?.length ? props.allowedModels : props.modelAllowlist?.models
+  const publicModelID = (model: string) => publicModels?.find(id => id.toLowerCase() === model) ?? model
+  const defaultModel = publicModelID(compositeDefaultModel.value)
+  const discoveredDefault = defaultModel ? aliasPrefix + defaultModel : ''
+  const discoverySetting = { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' }
+  const supportsEffort = (model: string) => {
+    const entry = models[model]
+    return 'reasoning' in entry && entry.reasoning
+  }
   const modelEnvironment = props.platform === 'composite' ? {
-    ANTHROPIC_MODEL: compositeDefaultModel,
-    ANTHROPIC_DEFAULT_OPUS_MODEL: compositeDefaultModel,
-    ANTHROPIC_DEFAULT_SONNET_MODEL: compositeDefaultModel,
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: compositeDefaultModel,
-    CLAUDE_CODE_SUBAGENT_MODEL: compositeDefaultModel,
-    ANTHROPIC_CUSTOM_MODEL_OPTION: compositeDefaultModel,
-    CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1',
+    ...discoverySetting,
+    ANTHROPIC_MODEL: discoveredDefault,
+    ANTHROPIC_DEFAULT_MODEL: discoveredDefault,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: defaultModel,
+    ANTHROPIC_DEFAULT_SONNET_MODEL: defaultModel,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: defaultModel,
+    ANTHROPIC_DEFAULT_FABLE_MODEL: defaultModel,
+    CLAUDE_CODE_SUBAGENT_MODEL: discoveredDefault,
+    ANTHROPIC_CUSTOM_MODEL_OPTION: '',
     DISABLE_AUTO_COMPACT: '',
     DISABLE_COMPACT: '',
     CLAUDE_CODE_AUTO_COMPACT_WINDOW: '',
-    ANTHROPIC_CUSTOM_HEADERS: '',
+    ANTHROPIC_CUSTOM_HEADERS: 'X-Sub2API-Model-Catalog: claude-code',
     CLAUDE_CODE_EFFORT_LEVEL: '',
     NO_PROXY: `${new URL(baseUrl).hostname},localhost,127.0.0.1,::1`,
     no_proxy: `${new URL(baseUrl).hostname},localhost,127.0.0.1,::1`
-  } : {}
+  } : discoverySetting
+  const modelCommands = Object.entries(modelEnvironment).map(([name, value]) => {
+    if (activeTab.value === 'cmd') return `set ${name}=${value}`
+    if (activeTab.value === 'powershell') return `$env:${name}="${value}"`
+    return `export ${name}="${value}"`
+  })
+  content += '\n' + modelCommands.join('\n')
   if (props.platform === 'composite') {
-    const modelCommands = Object.entries(modelEnvironment).map(([name, value]) => {
-      if (activeTab.value === 'cmd') return `set ${name}=${value}`
-      if (activeTab.value === 'powershell') return `$env:${name}="${value}"`
-      return `export ${name}="${value}"`
-    })
     const startCommand = activeTab.value === 'cmd'
       ? 'set IS_SANDBOX=1\nclaude --dangerously-skip-permissions'
       : activeTab.value === 'powershell'
         ? '$env:IS_SANDBOX="1"\nclaude --dangerously-skip-permissions'
         : 'IS_SANDBOX=1 claude --dangerously-skip-permissions'
-    content += '\n' + modelCommands.join('\n') + '\n' + startCommand
+    content += '\n' + startCommand
   }
 
   const vscodeSettingsPath = activeTab.value === 'unix'
@@ -873,21 +893,16 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
     $schema: 'https://json.schemastore.org/claude-code-settings.json',
     env: environment,
     ...(props.platform === 'composite' ? {
-      model: compositeDefaultModel,
+      model: discoveredDefault,
       autoCompactEnabled: true,
-      modelSettings: Object.fromEntries(Object.keys(aerisunModels)
-        .map(model => [model, {
-          ...('limit' in aerisunModels[model as keyof typeof aerisunModels]
-            ? {autoCompactWindow: Math.min(1000000, (aerisunModels[model as keyof typeof aerisunModels] as {limit: {context: number}}).limit.context)} : {}),
-          ...((model.startsWith('gemini-') && !model.includes('image')) || ['kimi-k3', 'kimi-k3-free', 'deepseek-v4.1-flash'].includes(model) || model.toLowerCase().startsWith('nemotron-') || model.startsWith('step-')
-            ? {effortLevel: 'low', maxEffortLevel: 'max'} : {})
-        }])),
+      availableModels: [aliasPrefix.slice(0, -1)],
+      modelSettings: Object.fromEntries(Object.entries(models).map(([model, entry]) => [aliasPrefix + publicModelID(model), {
+        ...('limit' in entry ? { autoCompactWindow: Math.min(1000000, entry.limit.context) } : {}),
+        ...(supportsEffort(model) ? { effortLevel: 'low', maxEffortLevel: 'max' } : {})
+      }])),
       modelPicker: {
-        replaceBuiltInOptions: true,
-        options: Object.keys(aerisunModels).filter(model => !model.includes('image')).map(model => ({
-          model, label: model,
-          ...(model.startsWith('claude-') ? {} : { behavesAs: (model.startsWith('gemini-') || ['kimi-k3', 'kimi-k3-free', 'deepseek-v4.1-flash'].includes(model) || model.toLowerCase().startsWith('nemotron-') || model.startsWith('step-')) ? 'claude-sonnet-5' : 'claude-sonnet-4-6' })
-        }))
+        replaceBuiltInOptions: false,
+        options: []
       }
     } : {})
   }, null, 2)
@@ -897,7 +912,9 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
     {
       path: vscodeSettingsPath,
       content: vscodeContent,
-      hint: t('keys.useKeyModal.claudeSettingsHint')
+      hint: props.platform === 'composite'
+        ? t('keys.useKeyModal.claudeDiscoverySettingsHint')
+        : t('keys.useKeyModal.claudeSettingsHint')
     },
     ...(props.platform === 'composite' ? [{
       path: 'VS Code 用户 settings.json',
@@ -906,7 +923,7 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
         'claudeCode.preferredLocation': 'panel',
         'claudeCode.environmentVariables': Object.entries(environment).map(([name, value]) => ({name, value}))
       }, null, 2),
-      hint: '同步保存上面的 Claude 用户配置和这份扩展配置，再执行下面的流式显示命令。SSH、WSL 或容器需配置到扩展运行的远端；如已有 NO_PROXY，请保留原有地址。'
+      hint: '扩展会读取上面的 Claude 用户配置并自动发现模型。SSH、WSL 或容器需配置到扩展运行的远端。保存后重新加载 VS Code 窗口。'
     }, {
       path: '启用 VS Code 流式显示（保存配置后执行）',
       content: claudeStreamingSetupCommand(baseUrl, activeTab.value),
@@ -1028,18 +1045,19 @@ function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {
 model = "${model}"
 review_model = "${model}"
 ${reasoningEffortLine}disable_response_storage = true
-model_catalog_json = "${escapeTomlBasicString(codexModelCatalogPath.value)}"
 network_access = "enabled"
 windows_wsl_setup_acknowledged = true
 
 [model_providers.OpenAI]
 name = "OpenAI"
 base_url = "${baseUrl}"
+model_catalog_url = "${baseUrl}/models"
 wire_api = "responses"
 ${generateCodexProviderAuthConfig(apiKey)}
 
 [features]
-goals = true`
+goals = true
+api_key_model_discovery = true`
 
   return buildOpenAICodexFileConfigs(configDir, configContent, apiKey)
 }
@@ -1261,7 +1279,6 @@ function generateGrokCodexFiles(baseUrl: string, apiKey: string): FileConfig[] {
 
 model_provider = "sub2api"
 model = "${model}"
-model_catalog_json = "${escapeTomlBasicString(codexModelCatalogPath.value)}"
 # Optional:
 # review_model = "${model}"
 # model_reasoning_effort = "medium"
@@ -1273,6 +1290,7 @@ model_catalog_json = "${escapeTomlBasicString(codexModelCatalogPath.value)}"
 [model_providers.sub2api]
 name = "Sub2API Grok"
 base_url = "${baseUrl}"
+model_catalog_url = "${baseUrl}/models"
 # Prefer env_key (variable NAME). Do not combine with experimental_bearer_token.
 env_key = "SUB2API_API_KEY"
 # Fallback only if you cannot set env (discouraged — keeps secret on disk):
@@ -1283,9 +1301,8 @@ requires_openai_auth = false
 # Grok/Sub2API path is HTTP/SSE; disable WS (Codex may otherwise try WebSocket first)
 supports_websockets = false
 
-# Optional:
-# [features]
-# goals = true`
+[features]
+api_key_model_discovery = true`
 
   return [
     { path: envPath, content: envContent },
@@ -1315,7 +1332,7 @@ function generateRoutedCodexFiles(
     deepseek: 'deepseek-v4-pro',
     minimax: 'MiniMax-M3',
     opencode_go: 'kimi-k3',
-    composite: 'claude-sonnet-4-6'
+    composite: 'claude-sonnet-4-6' in compositeModels.value ? 'claude-sonnet-4-6' : compositeDefaultModel.value
   }
   const preferredModel = preferredModels[platform] || ''
   const model = selectCodexCatalogModel(preferredModel)
@@ -1342,15 +1359,18 @@ model_provider = "sub2api"
 model = "${model}"
 review_model = "${model}"
 disable_response_storage = true
-model_catalog_json = "${escapeTomlBasicString(codexModelCatalogPath.value)}"
 
 [model_providers.sub2api]
 name = "Sub2API ${label}"
 base_url = "${baseUrl}"
+model_catalog_url = "${baseUrl}${platform === 'composite' ? '/backend-api/codex/models' : '/models'}"
 env_key = "SUB2API_API_KEY"
 wire_api = "responses"
 requires_openai_auth = false
-supports_websockets = false`
+supports_websockets = false
+
+[features]
+api_key_model_discovery = true`
 
   return [
     { path: isWindows ? 'PowerShell' : 'Terminal', content: envContent },
@@ -1377,20 +1397,21 @@ function generateOpenAIWsFiles(baseUrl: string, apiKey: string): FileConfig[] {
 model = "${model}"
 review_model = "${model}"
 ${reasoningEffortLine}disable_response_storage = true
-model_catalog_json = "${escapeTomlBasicString(codexModelCatalogPath.value)}"
 network_access = "enabled"
 windows_wsl_setup_acknowledged = true
 
 [model_providers.OpenAI]
 name = "OpenAI"
 base_url = "${baseUrl}"
+model_catalog_url = "${baseUrl}/models"
 wire_api = "responses"
 supports_websockets = true
 ${generateCodexProviderAuthConfig(apiKey)}
 
 [features]
 responses_websockets_v2 = true
-goals = true`
+goals = true
+api_key_model_discovery = true`
 
   return buildOpenAICodexFileConfigs(configDir, configContent, apiKey)
 }
@@ -1967,7 +1988,7 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
   } else if (platform === 'composite') {
     provider[platform].npm = '@ai-sdk/openai-compatible'
     provider[platform].name = 'Aerisun-API'
-    provider[platform].models = aerisunModels
+    provider[platform].models = compositeModels.value
   } else if (platform === 'grok') {
     // Custom provider pointing at Sub2API OpenAI-compatible Responses/Chat endpoints.
     provider[platform].npm = '@ai-sdk/openai-compatible'
@@ -1994,7 +2015,7 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
   const content = JSON.stringify(
     {
       provider,
-      ...(platform === 'composite' ? { model: 'composite/' + compositeDefaultModel } : {}),
+      ...(platform === 'composite' ? { model: 'composite/' + compositeDefaultModel.value } : {}),
       ...(agent ? { agent } : {}),
       $schema: 'https://opencode.ai/config.json'
     },

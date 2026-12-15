@@ -47,7 +47,7 @@ const (
 	codexAutoModelPrefix              = "codex-auto-"
 )
 
-// FilterCodexModelIDsForGroup removes dedicated media-generation models,
+// FilterCodexModelIDsForGroup removes models for dedicated non-chat endpoints,
 // wildcard mapping keys, and Codex automatic modes from a client catalog.
 // Automatic modes are retained only when the group's enabled model allowlist
 // explicitly selects the exact slug; account model mappings describe routing
@@ -72,7 +72,7 @@ func FilterCodexModelIDsForGroup(modelIDs []string, group *Group) []string {
 		if modelID == "" {
 			continue
 		}
-		if isCodexDedicatedMediaModel(modelID) {
+		if isCodexNonChatModel(modelID) {
 			continue
 		}
 		if strings.Contains(modelID, "*") {
@@ -89,6 +89,23 @@ func FilterCodexModelIDsForGroup(modelIDs []string, group *Group) []string {
 		filtered = group.ModelAllowlist.FilterForListing(filtered)
 	}
 	return filtered
+}
+
+// A catalog's first visible entry can become the Desktop default. Retrieval
+// models belong in the regular /v1/models list, never in a Responses picker.
+func isCodexNonChatModel(modelID string) bool {
+	canonical := strings.ToLower(codexProviderQualifiedModelID(modelID))
+	switch canonical {
+	case "image_generation", "image_recognition", "web_search":
+		return true
+	}
+	for _, part := range strings.FieldsFunc(canonical, func(r rune) bool { return r == '-' || r == '_' || r == '/' }) {
+		switch part {
+		case "embed", "embedding", "embeddings", "rerank", "reranker", "reranking":
+			return true
+		}
+	}
+	return isCodexDedicatedMediaModel(modelID)
 }
 
 func isCodexDedicatedMediaModel(modelID string) bool {
@@ -738,7 +755,7 @@ func isOpenAICodexImageInputModel(modelID string) bool {
 
 func isOfficialOpenAICodexCatalogModel(modelID string) bool {
 	normalized := strings.ToLower(codexProviderQualifiedModelID(modelID))
-	if normalized == "" || isCodexDedicatedMediaModel(normalized) {
+	if normalized == "" || isCodexNonChatModel(normalized) {
 		return false
 	}
 	if strings.HasPrefix(normalized, "codex-") {
@@ -986,7 +1003,7 @@ func buildCodexModelsManifest(
 		if metadataModelID == "" {
 			metadataModelID = modelID
 		}
-		if isCodexDedicatedMediaModel(modelID) || isCodexDedicatedMediaModel(metadataModelID) {
+		if isCodexNonChatModel(modelID) || isCodexNonChatModel(metadataModelID) {
 			continue
 		}
 		seen[modelID] = struct{}{}
@@ -1005,6 +1022,10 @@ func buildCodexModelsManifest(
 			descriptor.DisplayName = modelID
 			descriptor.Description = configuredCodexCustomDescription
 		}
+		if label := GatewayPickerModelName(modelID); label != modelID {
+			descriptor.DisplayName = label
+		}
+		descriptor.Priority = configuredCodexModelPriority + len(models)
 		encoded, err := json.Marshal(descriptor)
 		if err != nil {
 			return nil, err
@@ -1411,7 +1432,7 @@ func mergeConfiguredCodexModelsManifest(
 			continue
 		}
 		descriptor.Slug = strings.TrimSpace(descriptor.Slug)
-		if isCodexDedicatedMediaModel(descriptor.Slug) {
+		if isCodexNonChatModel(descriptor.Slug) {
 			changed = true
 			continue
 		}
@@ -1438,7 +1459,7 @@ func mergeConfiguredCodexModelsManifest(
 	}
 
 	for _, modelID := range configuredModels {
-		if isCodexDedicatedMediaModel(modelID) {
+		if isCodexNonChatModel(modelID) {
 			continue
 		}
 		if filterBySelection && !allowlist.Allows(modelID) {

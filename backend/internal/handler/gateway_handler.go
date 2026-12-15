@@ -1145,6 +1145,12 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 	}
 
 	if platform == service.PlatformComposite {
+		_, alias := service.ClaudeCodeCanonicalModelID(c.Param("model"))
+		if apiKey != nil && apiKey.Group != nil &&
+			(alias || c.GetHeader(service.ClaudeCodeModelCatalogHeader) == service.ClaudeCodeModelCatalogValue) {
+			h.writeClaudeCodeModels(c, apiKey.Group)
+			return
+		}
 		availableModels := service.AppendStandardToolModels(h.compositeAvailableModels(c.Request.Context(), groupID))
 		if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
 			source := availableModels
@@ -1194,6 +1200,23 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 	}
 
 	writeModelsListResponse(c, claude.DefaultModels)
+}
+
+func (h *GatewayHandler) writeClaudeCodeModels(c *gin.Context, group *service.Group) {
+	modelIDs := service.FilterCodexModelIDsForGroup(h.codexModelIDsForGroup(c.Request.Context(), group, ""), group)
+	models := make([]claude.Model, 0, len(modelIDs))
+	for _, id := range modelIDs {
+		name := service.GatewayPickerModelName(id)
+		models = append(models, claude.Model{
+			ID:          service.ClaudeCodeDiscoveryModelID(id),
+			Type:        "model",
+			DisplayName: name,
+			CreatedAt:   "2024-01-01T00:00:00Z",
+		})
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("Vary", service.ClaudeCodeModelCatalogHeader)
+	writeModelsListResponse(c, models)
 }
 
 // CodexModels returns the effective group model list using the manifest shape
@@ -1317,7 +1340,7 @@ func writeModelsList(c *gin.Context, platform string, modelIDs []string) {
 		models = append(models, claude.Model{
 			ID:          modelID,
 			Type:        "model",
-			DisplayName: modelID,
+			DisplayName: service.GatewayPickerModelName(modelID),
 			CreatedAt:   "2024-01-01T00:00:00Z",
 		})
 	}

@@ -223,6 +223,9 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsAnthropic(
 	usage := scan.Usage
 
 	if scan.Err != nil {
+		if !clientDisconnected {
+			writeChatImageStreamError(c, http.StatusBadGateway, "api_error", "Upstream stream ended before completing the image request", "", "")
+		}
 		// Broken upstream read: skip finalization so no synthetic message_stop
 		// masks the truncation, and surface the error to flag usage incomplete
 		// (mirrors forwardResponsesViaRawChatCompletions).

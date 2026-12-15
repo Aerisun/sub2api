@@ -95,7 +95,10 @@
   font-size: 13px;
 }
 
-.realtime-panel footer select { text-overflow: ellipsis; }
+.realtime-model { position: relative; min-width: 0; }
+.realtime-model .brand-mark { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; display: flex; }
+.realtime-model svg { width: 16px; height: 16px; }
+.realtime-panel footer select { width: 100%; padding-left: 32px; text-overflow: ellipsis; }
 .realtime-action {
   display: inline-flex;
   align-items: center;

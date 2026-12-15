@@ -24,14 +24,9 @@ func prepareDomesticChatControls(chatBody, original []byte, model, protocol stri
 		}
 		chatBody = cleaned
 	}
-	visionConfigured := len(accounts) > 0 && auxiliaryImageBridgeEnabled(accounts[0], model)
-	if (name == "nemotron-3.5-lightning-30b-a3b" || name == "nemotron-3.5") && !visionConfigured {
-		for _, message := range gjson.GetBytes(chatBody, "messages").Array() {
-			for _, block := range message.Get("content").Array() {
-				if kind := block.Get("type").String(); kind == "image_url" || kind == "image" || kind == "input_image" {
-					return nil, fmt.Errorf("Nemotron-3.5 does not support image input; select an image-capable model")
-				}
-			}
+	if knownTextOnlyNVIDIAChatModel(name) && openAIJSONValueMayContainImageInput(gjson.GetBytes(chatBody, "messages")) {
+		if len(accounts) == 0 || !auxiliaryImageBridgeEnabled(accounts[0], model) {
+			return nil, fmt.Errorf("model %q does not support image input and has no vision helper", name)
 		}
 	}
 	deepseek := strings.HasPrefix(name, "deepseek-v4.1-flash")

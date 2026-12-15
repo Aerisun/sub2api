@@ -63,7 +63,7 @@ describe('UseKeyModal', () => {
         expect(config.provider.composite.npm).toBe('@ai-sdk/openai-compatible')
         expect(config.provider.composite.models).toEqual(aerisunModels)
         expect(config.provider.composite.models['kimi-k3-free']).toBeUndefined()
-        for (const model of ['kimi-k3', 'deepseek-v4.1-flash', 'Nemotron-3.5']) {
+        for (const model of ['deepseek-v4.1-flash-1017', 'nemotron-3.5-lightning', 'nemotron-3-ultra']) {
           const entry = config.provider.composite.models[model]
           expect(entry.reasoning).toBe(true)
           expect(entry.options.reasoningEffort).toBe('low')
@@ -71,29 +71,38 @@ describe('UseKeyModal', () => {
           expect(entry.variants.max.reasoningEffort).toBe('max')
           expect(config.provider.composite.models[`${model}-max`]).toBeUndefined()
         }
-        expect(config.provider.composite.models['deepseek-v4.1-flash']).toBeDefined()
-        expect(config.provider.composite.models['qwen3.8-flash']).toBeDefined()
-        expect(config.provider.composite.models['qwen3.8-max']).toBeDefined()
-        expect(config.provider.composite.models['glm-5.2']).toBeUndefined()
-        expect(config.provider.composite.models['glm-5.3-flash']).toBeUndefined()
-        expect(config.provider.composite.models['step-5-preview']).toBeUndefined()
-        expect(config.provider.composite.models['glm-5.3']).toBeUndefined()
-        expect(config.provider.composite.models['gemini-3.8-flash']).toBeDefined()
-        expect(config.provider.composite.models['gemini-3.7-flash']).toBeUndefined()
-        expect(config.provider.composite.models['gemini-3.6-flash']).toBeUndefined()
-        expect(config.provider.composite.models['gemini-3.1-pro']).toBeUndefined()
-        expect(config.provider.composite.models['gemini-3.5-flash-lite']).toBeUndefined()
-        expect(config.provider.composite.models['gemini-3.1-flash-image']).toBeUndefined()
-        expect(config.provider.composite.models['gemini-3.8-flash-low']).toBeUndefined()
-        expect(config.provider.composite.models['qwen3-embedding-4b']).toBeUndefined()
-        expect(config.provider.composite.models['kimi-k3']).toBeDefined()
-        for (const model of ['kimi-k3', 'deepseek-v4.1-flash', 'qwen3.8-flash', 'qwen3.8-max']) {
+        for (const retired of ['deepseek-v4.1-flash', 'qwen3.8-max', 'glm-5.2', 'glm-5.3', 'gemini-3.8-flash', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-neon-cc-format', 'kimi-k3', 'Nemotron-3.5']) {
+          expect(config.provider.composite.models[retired]).toBeUndefined()
+        }
+        for (const model of ['deepseek-v4.1-flash-1017', 'qwen3.8-flash', 'glm-5.3-flash', 'step-5-preview', 'claude-sonnet-4-6']) {
           expect(config.provider.composite.models[model].modalities).toEqual({input: ['text', 'image'], output: ['text']})
         }
-                expect(config.provider.composite.models['claude-sonnet-4-6']).toBeDefined()
+        for (const nonChat of ['nemotron-3.5-embed-8b', 'nemotron-3.5-rerank-8b', 'gpt-realtime-2.1', 'gpt-image-2']) {
+          expect(config.provider.composite.models[nonChat]).toBeUndefined()
+        }
         expect(config.provider.composite.models['gpt-5.5']).toBeUndefined()
       }
     }
+  })
+
+  it('restricts shared examples to models permitted by the group and key', async () => {
+    const wrapper = mount(UseKeyModal, {
+      props: {
+        show: true, apiKey: 'sk-test', baseUrl: 'https://example.com', platform: 'composite',
+        modelAllowlist: {enabled: true, models: ['DeepSeek-V4.1-Flash-1017', 'gpt-*']},
+        allowedModels: ['deepseek-v4.1-flash-1017', 'claude-sonnet-4-6']
+      },
+      global: { stubs: {
+        BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        Icon: { template: '<span />' }
+      } }
+    })
+    const settings = JSON.parse(wrapper.findAll('pre code').map(code => code.text()).find(text => text.includes('"$schema"'))!)
+    expect(settings.model).toBe('sub2api-anthropic-deepseek-v4.1-flash-1017')
+    expect(Object.keys(settings.modelSettings)).toEqual(['sub2api-anthropic-deepseek-v4.1-flash-1017'])
+    await wrapper.findAll('button').find(button => button.text().includes('keys.useKeyModal.cliTabs.opencode'))!.trigger('click')
+    const cfg = JSON.parse(wrapper.find('pre code').text())
+    expect(Object.keys(cfg.provider.composite.models)).toEqual(['deepseek-v4.1-flash-1017'])
   })
 
   it('starts composite Claude with an available model in every shell', async () => {
@@ -110,32 +119,40 @@ describe('UseKeyModal', () => {
       expect(blocks[0]).toContain('claude --dangerously-skip-permissions')
       expect(blocks[0]).toContain('IS_SANDBOX')
       const settings = JSON.parse(blocks.find(content => content.includes('"$schema"'))!)
-      for (const name of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) {
-        expect(settings.env[name]).toBe(Object.keys(aerisunModels)[0])
+      const defaultID = Object.keys(aerisunModels)[0]
+      for (const name of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) {
+        expect(settings.env[name]).toBe('sub2api-anthropic-' + defaultID)
       }
+      for (const name of ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL']) {
+        expect(settings.env[name]).toBe(defaultID)
+      }
+      expect(settings.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe('1')
+      expect(settings.env.ANTHROPIC_CUSTOM_HEADERS).toBe('X-Sub2API-Model-Catalog: claude-code')
+      expect(settings.env.ANTHROPIC_CUSTOM_MODEL_OPTION).toBe('')
       expect(settings.env.ANTHROPIC_API_KEY).toBe('')
       expect(settings.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('')
       expect(settings.env.CLAUDE_CODE_EFFORT_LEVEL).toBe('')
       expect(settings.autoCompactEnabled).toBe(true)
       expect(settings.autoCompactWindow).toBeUndefined()
       expect(settings.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('')
-      for (const model of ['kimi-k3', 'deepseek-v4.1-flash', 'Nemotron-3.5']) {
-        expect(settings.modelSettings[model]).toEqual({effortLevel: 'low', maxEffortLevel: 'max', autoCompactWindow: 1000000})
-        expect(settings.modelPicker.options.find((option: {model: string}) => option.model === model).behavesAs).toBe('claude-sonnet-5')
-        expect(settings.modelPicker.options.map((option: {model: string}) => option.model)).not.toContain(`${model}-max`)
+      for (const model of ['deepseek-v4.1-flash-1017', 'nemotron-3.5-lightning', 'nemotron-3-ultra']) {
+        expect(settings.modelSettings['sub2api-anthropic-' + model]).toEqual({
+          effortLevel: 'low', maxEffortLevel: 'max', ...(model.startsWith('deepseek-') ? {autoCompactWindow: 1000000} : {})
+        })
       }
       expect(settings.env.NO_PROXY.split(',')).toContain('aerisun.top')
-      expect(settings.modelPicker.options.map((option: {model: string}) => option.model)).toEqual(Object.keys(aerisunModels))
-      for (const retired of ['glm-5.2', 'glm-5.3', 'glm-5.3-flash', 'step-5-preview']) {
-        expect(settings.modelSettings[retired]).toBeUndefined()
+      expect(settings.availableModels).toEqual(['sub2api-anthropic'])
+      expect(settings.modelPicker).toEqual({replaceBuiltInOptions: false, options: []})
+      for (const retired of ['glm-5.2', 'glm-5.3', 'kimi-k3', 'qwen3.8-max', 'gemini-4-neon']) {
+        expect(settings.modelSettings['sub2api-anthropic-' + retired]).toBeUndefined()
       }
-      expect(settings.modelPicker.options.map((option: {model: string}) => option.model)).not.toContain('gemini-3.8-flash-high')
-      expect(settings.modelPicker.options.find((option: {model: string}) => option.model === 'Nemotron-3.5').behavesAs).toBe('claude-sonnet-5')
       const extension = JSON.parse(blocks.find(content => content.includes('"claudeCode.environmentVariables"'))!)
       expect(extension['claudeCode.selectedModel']).toBeUndefined()
       const environment = Object.fromEntries(extension['claudeCode.environmentVariables'].map((variable: {name: string, value: string}) => [variable.name, variable.value]))
       expect(environment.ANTHROPIC_AUTH_TOKEN).toBe(settings.env.ANTHROPIC_AUTH_TOKEN)
       expect(environment.ANTHROPIC_BASE_URL).toBe(settings.env.ANTHROPIC_BASE_URL)
+      expect(environment.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe('1')
+      expect(environment.ANTHROPIC_CUSTOM_HEADERS).toBe(settings.env.ANTHROPIC_CUSTOM_HEADERS)
       const installer = blocks.find(content => content.includes('--install'))!
       expect(installer).toContain('https://aerisun.top/sub2api/client-streaming/claude-stream-wrapper.cjs')
       expect(installer).toContain('node ')
@@ -481,6 +498,8 @@ describe('UseKeyModal', () => {
     expect(configToml).not.toContain('image_generation')
     expect(configToml).not.toContain('supports_websockets')
     expect(configToml).not.toContain('responses_websockets_v2')
+    expect(configToml).toContain('api_key_model_discovery = true')
+    expect(configToml).not.toContain('model_catalog_json')
     expect(configToml).toContain('[features]\ngoals = true')
     expect(configToml).not.toContain('model_reasoning_effort = "xhigh"')
     expect(codeBlocks).toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
@@ -621,6 +640,8 @@ describe('UseKeyModal', () => {
     expect(configToml).not.toContain('env_key')
     expect(configToml).not.toContain('image_generation')
     expect(configToml).toContain('supports_websockets = true')
+    expect(configToml).toContain('api_key_model_discovery = true')
+    expect(configToml).not.toContain('model_catalog_json')
     expect(configToml).toContain('[features]\nresponses_websockets_v2 = true\ngoals = true')
     expect(codeBlocks).toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
     expect(wrapper.text()).toContain('auth.json')
@@ -667,6 +688,8 @@ describe('UseKeyModal', () => {
     expect(configToml).not.toContain('env_key')
     expect(configToml).not.toContain('image_generation')
     expect(configToml).toContain('supports_websockets = true')
+    expect(configToml).toContain('api_key_model_discovery = true')
+    expect(configToml).not.toContain('model_catalog_json')
     expect(configToml).toContain('[features]\nresponses_websockets_v2 = true\ngoals = true')
     expect(codeBlocks).not.toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
     expect(wrapper.text()).not.toContain('auth.json')
@@ -857,7 +880,7 @@ describe('UseKeyModal', () => {
     expect(fable.options.thinking).not.toHaveProperty('budgetTokens')
   })
 
-  // Scenario: API Key users can fetch a routed group catalog and reference it from config.toml.
+  // Remote discovery is the default. Manual export remains available for older clients.
   it('offers a downloadable Codex catalog for Composite API keys', async () => {
     const manifest = {
       models: [
@@ -913,7 +936,9 @@ describe('UseKeyModal', () => {
     const unixConfig = wrapper.findAll('pre code')
       .map((code) => code.text())
       .find((content) => content.includes('[model_providers.sub2api]'))
-    expect(unixConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+    expect(unixConfig).not.toContain('model_catalog_json')
+    expect(unixConfig).toContain('model_catalog_url = "https://example.com/backend-api/codex/models"')
+    expect(unixConfig).toContain('[features]\napi_key_model_discovery = true')
     expect(unixConfig).toContain('env_key = "SUB2API_API_KEY"')
 
     await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
@@ -952,9 +977,9 @@ describe('UseKeyModal', () => {
     const windowsConfig = wrapper.findAll('pre code')
       .map((code) => code.text())
       .find((content) => content.includes('[model_providers.sub2api]'))
-    expect(windowsConfig).toContain(
-      'model_catalog_json = "%userprofile%\\\\.codex\\\\codex-models.json"'
-    )
+    expect(windowsConfig).not.toContain('model_catalog_json')
+    expect(windowsConfig).toContain('model_catalog_url = "https://example.com/backend-api/codex/models"')
+    expect(windowsConfig).toContain('[features]\napi_key_model_discovery = true')
   })
 
   it.each(['anthropic', 'gemini', 'antigravity', 'kimi', 'zhipu', 'minimax'] as const)(
@@ -990,7 +1015,9 @@ describe('UseKeyModal', () => {
       const config = wrapper.findAll('pre code')
         .map((code) => code.text())
         .find((content) => content.includes('[model_providers.sub2api]'))
-      expect(config).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+      expect(config).not.toContain('model_catalog_json')
+      expect(config).toContain('model_catalog_url = "https://example.com/v1/models"')
+      expect(config).toContain('[features]\napi_key_model_discovery = true')
       expect(config).toContain('base_url = "https://example.com/v1"')
       expect(config).toContain('wire_api = "responses"')
     }

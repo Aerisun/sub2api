@@ -239,6 +239,9 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 	})
 
 	if scan.Err != nil {
+		if !clientDisconnected {
+			writeChatImageStreamError(c, http.StatusBadGateway, "upstream_error", "Upstream stream ended before completing the image request", state.ResponseID, originalModel)
+		}
 		return &OpenAIForwardResult{
 			RequestID:                   requestID,
 			UpstreamHeaders:             resp.Header,
@@ -308,7 +311,10 @@ func chatChunkStartsResponsesOutput(chunk *apicompat.ChatCompletionsChunk) bool 
 		return false
 	}
 	for _, choice := range chunk.Choices {
-		if choice.Delta.Content != nil || choice.Delta.ReasoningContent != nil || len(choice.Delta.ToolCalls) > 0 {
+		delta := choice.Delta
+		if (delta.Content != nil && *delta.Content != "") ||
+			(delta.ReasoningContent != nil && *delta.ReasoningContent != "") ||
+			len(delta.ToolCalls) > 0 {
 			return true
 		}
 	}

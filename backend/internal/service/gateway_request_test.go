@@ -1574,6 +1574,14 @@ func TestNormalizeGLMOpenAIReasoningEffort(t *testing.T) {
 		wantUnchanged bool
 	}{
 		{
+			name:        "namespaced glm flash uses low for medium",
+			model:       "z-ai/glm-5.3-flash",
+			input:       `{"reasoning_effort":"medium","messages":[]}`,
+			wantApplied: true,
+			wantPath:    "reasoning_effort",
+			wantValue:   "low",
+		},
+		{
 			name:        "flat xhigh maps to max",
 			model:       "glm-5.1",
 			input:       `{"model":"glm-5.1","reasoning_effort":"xhigh","messages":[]}`,

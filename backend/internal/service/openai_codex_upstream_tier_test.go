@@ -85,6 +85,41 @@ func TestCodexFastUpstreamTier_GroupForwardingKeepsBilling(t *testing.T) {
 	}
 }
 
+func TestForwardAsAnthropic_ClaudeCodeGPTFastPreference(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name, model, tier, want string
+		standard                bool
+	}{
+		{name: "GPT", model: "gpt-6-sol", want: "priority"},
+		{name: "VIP standard transport", model: "gpt-6-sol", standard: true},
+		{name: "other family", model: "qwen3.8-flash"},
+		{name: "explicit tier", model: "gpt-6-sol", tier: `,"service_tier":"default"`, want: "default"},
+		{name: "native standard speed", model: "gpt-6-sol", tier: `,"speed":"standard"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := codexTierGroupContext(tc.standard)
+			body := []byte(fmt.Sprintf(`{"model":%q,"max_tokens":32,"output_config":{"effort":"high"},"messages":[{"role":"user","content":"test"}]%s}`, tc.model, tc.tier))
+			upstream := &httpUpstreamRecorder{
+				resp: openAICompatSSECompletedResponse("resp_fast_preference", tc.model),
+			}
+			svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream, toolCorrector: NewCodexToolCorrector()}
+			account := &Account{
+				ID: 91, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+				Credentials: map[string]any{"access_token": "test-token", "chatgpt_account_id": "test-account"},
+			}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body)).WithContext(ctx)
+			c.Request.Header.Set(claudeCodeGPTFastHeader, "1")
+			result, err := svc.ForwardAsAnthropic(ctx, c, account, body, "stable-cache-key", "")
+			require.NoError(t, err)
+			require.Equal(t, tc.want, gjson.GetBytes(upstream.lastBody, "service_tier").String())
+			require.Equal(t, tc.want, optionalStringValue(result.ServiceTier))
+			require.Empty(t, upstream.lastReq.Header.Get(claudeCodeGPTFastHeader))
+		})
+	}
+}
+
 func TestCodexUltrafastUpstreamTier(t *testing.T) {
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {

@@ -10,24 +10,33 @@ import (
 // descriptions already live in the conversation; routing policy stays in code.
 const historicalImageText = "[图片]"
 
-// Only images introduced by the current user message (and subsequent client
-// tool results) can trigger vision. An expired cache never reopens old images.
+// Keep images for the entire active turn. Client reminders can become user
+// messages, as can images lifted out of tool results by protocol conversion.
+// A completed assistant answer separates the next turn from image history.
 func omitHistoricalChatImages(body []byte) ([]byte, error) {
 	messages := gjson.GetBytes(body, "messages").Array()
-	latestUser := -1
+	turnStart := 0
+	answered := false
 	for index, message := range messages {
-		if message.Get("role").String() == "user" {
-			latestUser = index
+		switch message.Get("role").String() {
+		case "assistant":
+			answered = message.Get("content").String() != "" &&
+				!message.Get("tool_calls.0").Exists() && !message.Get("function_call").IsObject()
+		case "user":
+			if answered {
+				turnStart = index
+				answered = false
+			}
 		}
 	}
-	if latestUser <= 0 {
+	if turnStart == 0 {
 		return body, nil
 	}
 	anyChanged := false
 	var rewritten []json.RawMessage
 	for index, message := range messages {
 		value := []byte(message.Raw)
-		if index < latestUser {
+		if index < turnStart {
 			parts := message.Get("content").Array()
 			changed := false
 			output := make([]json.RawMessage, 0, len(parts))

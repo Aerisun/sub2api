@@ -97,7 +97,11 @@ func GroupModelAllowlist() gin.HandlerFunc {
 
 		blocked := ""
 		for _, candidate := range models {
-			if !allowlist.Allows(candidate) {
+			model := candidate
+			if apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite {
+				model = CanonicalClaudeCodeRouteModel(c.FullPath(), candidate)
+			}
+			if !allowlist.Allows(model) {
 				blocked = candidate
 				break
 			}
@@ -116,6 +120,16 @@ func GroupModelAllowlist() gin.HandlerFunc {
 		groupModelAllowlistErrorWriter(c)(c, http.StatusNotFound, fmt.Sprintf("Model %q is not available for this %s", blocked, scope))
 		c.Abort()
 	}
+}
+
+// A Claude Code discovery ID is checked against the same group and key
+// allowlists as the public model it selects.
+func CanonicalClaudeCodeRouteModel(route, model string) string {
+	switch route {
+	case "/v1/messages", "/v1/messages/count_tokens", "/messages/count_tokens", "/v1/models/:model", "/models/:model":
+		model, _ = service.ClaudeCodeCanonicalModelID(model)
+	}
+	return model
 }
 
 // isResponsesWebSocketRoute 判断当前请求是否命中 OpenAI Responses WebSocket

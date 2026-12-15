@@ -37,3 +37,21 @@ func TestCurrentClientToolImagesAndTextPayloadsArePreserved(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, string(body), string(got))
 }
+
+func TestCurrentTurnImagesSurviveRemindersAndToolResults(t *testing.T) {
+	body := []byte(`{"model":"nemotron-3-ultra","messages":[
+		{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,OLD"}}]},
+		{"role":"assistant","content":"The previous image is a triangle."},
+		{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,CURRENT"}},{"type":"text","text":"Read the attached image."}]},
+		{"role":"user","content":"Client reminder converted to a user message."},
+		{"role":"assistant","content":"I will inspect it.","tool_calls":[{"id":"read-1"}]},
+		{"role":"tool","tool_call_id":"read-1","content":"The requested file is attached."},
+		{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,TOOL"}}]}
+	]}`)
+	got, err := omitHistoricalChatImages(body)
+	require.NoError(t, err)
+	require.Equal(t, historicalImageText, gjson.GetBytes(got, "messages.0.content.0.text").String())
+	require.NotContains(t, string(got), "base64,OLD")
+	require.Contains(t, string(got), "base64,CURRENT")
+	require.Contains(t, string(got), "base64,TOOL")
+}

@@ -1524,9 +1524,10 @@ func ApplyThinkingEnabledFallback(effort *string, body []byte, mappedModel strin
 	return DefaultEffortForThinkingEnabled(mappedModel)
 }
 
-// NormalizeGLMOpenAIReasoningEffort maps older GLM models onto their native high/max scale.
+// NormalizeGLMOpenAIReasoningEffort maps compatible requests onto the model's native effort scale.
 func NormalizeGLMOpenAIReasoningEffort(body []byte, mappedModel string) ([]byte, bool) {
-	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(mappedModel)), "glm-") {
+	name := strings.ToLower(lastOpenAIModelSegment(mappedModel))
+	if !strings.HasPrefix(name, "glm-") {
 		return body, false
 	}
 
@@ -1541,6 +1542,9 @@ func NormalizeGLMOpenAIReasoningEffort(body []byte, mappedModel string) ([]byte,
 	}
 
 	mapped := normalizeGLMOpenAIReasoningEffort(raw)
+	if name == "glm-5.3-flash" && (raw == "low" || raw == "medium") {
+		mapped = "low"
+	}
 	if mapped == "" || mapped == raw {
 		return body, false
 	}

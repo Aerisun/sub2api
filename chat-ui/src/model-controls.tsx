@@ -7,45 +7,7 @@ import {
 } from "@/components/ai-elements/prompt-input";
 import { SelectGroup, SelectLabel } from "@/components/ui/select";
 import { effortDetails, modelProfile, supportsUltrafast, type ChatServiceTier, type Effort } from "./model-settings";
-import { providerIcons, type ProviderIconKey } from "./provider-icons";
-
-const brandIconKeys: Record<string, ProviderIconKey> = {
-  OpenAI: "openai",
-  Claude: "claude",
-  NVIDIA: "nvidia",
-  DeepSeek: "deepseek",
-  GLM: "zhipu",
-  Kimi: "kimi",
-  Qwen: "qwen",
-  StepFun: "stepfun",
-};
-
-export function BrandIcon({ brand, color }: { brand: string; color: string }) {
-  const iconKey = brandIconKeys[brand];
-  const icon = iconKey ? providerIcons[iconKey] : undefined;
-  return (
-    <span
-      className={`brand-mark ${color}`}
-      style={icon ? { color: icon.color } : undefined}
-    >
-      {icon ? (
-        <svg
-          viewBox={icon.viewBox ?? "0 0 24 24"}
-          fill={icon.color}
-          fillRule="evenodd"
-          aria-hidden="true"
-          focusable="false"
-        >
-          {icon.paths.map((path, index) => (
-            <path key={index} d={path} />
-          ))}
-        </svg>
-      ) : (
-        brand.slice(0, 1)
-      )}
-    </span>
-  );
-}
+import { BrandIcon } from "./brand-icon";
 
 type Props = {
   model: string;
@@ -75,7 +37,12 @@ export function ModelControls({
     ? { label: value === "low" ? "标准思考" : "扩展思考",
         description: value === "low" ? "更快响应，适合日常问答" : "延长思考，适合代码与复杂问题" }
     : effortDetails[value];
-  const groups = Array.from(new Set(models.map((m) => modelProfile(m).brand)));
+  const groups = new Map<string, string[]>();
+  for (const id of models) {
+    const { brand } = modelProfile(id);
+    if (!groups.has(brand)) groups.set(brand, []);
+    groups.get(brand)!.push(id);
+  }
   return (
     <div className="model-controls">
       <PromptInputSelect
@@ -91,7 +58,7 @@ export function ModelControls({
           className="model-trigger"
           aria-label="选择模型"
         >
-          <BrandIcon brand={profile.brand} color={profile.color} />
+          <BrandIcon model={model} />
           <span className="model-trigger-name">
             {loading ? "加载模型…" : model || "暂无可用模型"}
           </span>
@@ -103,26 +70,21 @@ export function ModelControls({
           sideOffset={10}
           className="model-menu settings-menu"
         >
-          {groups.map((brand) => (
+          {Array.from(groups, ([brand, ids]) => (
             <SelectGroup key={brand}>
               <SelectLabel className="brand-group-label">{brand}</SelectLabel>
-              {models
-                .filter((m) => modelProfile(m).brand === brand)
-                .map((m) => (
-                  <PromptInputSelectItem
-                    key={m}
-                    value={m}
-                    className="model-menu-item"
-                  >
-                    <span className="model-option">
-                      <BrandIcon
-                        brand={brand}
-                        color={modelProfile(m).color}
-                      />
-                      <span>{m}</span>
-                    </span>
-                  </PromptInputSelectItem>
-                ))}
+              {ids.map((m) => (
+                <PromptInputSelectItem
+                  key={m}
+                  value={m}
+                  className="model-menu-item"
+                >
+                  <span className="model-option">
+                    <BrandIcon model={m} />
+                    <span>{m}</span>
+                  </span>
+                </PromptInputSelectItem>
+              ))}
             </SelectGroup>
           ))}
         </PromptInputSelectContent>

@@ -2306,7 +2306,11 @@ func openAIJSONValueMayContainImageInput(value gjson.Result) bool {
 		return found
 	}
 	if value.IsObject() {
-		if strings.TrimSpace(value.Get("type").String()) == "input_image" || value.Get("image_url").Exists() {
+		switch strings.TrimSpace(value.Get("type").String()) {
+		case "image", "image_url", "input_image":
+			return true
+		}
+		if value.Get("image_url").Exists() {
 			return true
 		}
 		return openAIJSONValueMayContainImageInput(value.Get("content"))

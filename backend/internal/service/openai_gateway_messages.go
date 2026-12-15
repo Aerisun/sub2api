@@ -21,6 +21,8 @@ import (
 	"go.uber.org/zap"
 )
 
+const claudeCodeGPTFastHeader = "X-Sub2API-GPT-Fast"
+
 // ForwardAsAnthropic accepts an Anthropic Messages request body, converts it
 // to OpenAI Responses API format, forwards to the OpenAI upstream, and converts
 // the response back to Anthropic Messages format. This enables Claude Code
@@ -164,10 +166,19 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", tierErr.Error())
 		return nil, tierErr
 	}
-	responsesReq.ServiceTier = tier
-	if tier == "" && (containsBetaToken(c.GetHeader("anthropic-beta"), claude.BetaFastMode) || strings.EqualFold(gjson.GetBytes(body, "speed").String(), "fast")) {
-		responsesReq.ServiceTier = "priority"
+	speed := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "speed").String()))
+	if tier == "" && speed != "standard" {
+		nativeFast := speed == "fast" || containsBetaToken(c.GetHeader("anthropic-beta"), claude.BetaFastMode)
+		// A gateway preference must not apply a paid tier where the group's
+		// Codex transport deliberately uses standard speed.
+		gatewayFast := speed == "" && c.GetHeader(claudeCodeGPTFastHeader) == "1" &&
+			account.Platform == PlatformOpenAI && configuredCodexSupportsPriorityServiceTier(upstreamModel) &&
+			!codexFastUsesStandardUpstream(ctx, account)
+		if nativeFast || gatewayFast {
+			tier = OpenAIFastTierPriority
+		}
 	}
+	responsesReq.ServiceTier = tier
 
 	responsesReq.Model = upstreamModel
 	if responsesReq.Reasoning != nil {
@@ -1355,7 +1366,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 
 // writeAnthropicError writes an error response in Anthropic Messages API format.
 func writeAnthropicError(c *gin.Context, statusCode int, errType, message string) {
-	if writeAuxiliaryVisionStreamError(c, statusCode, errType, message) {
+	if writeChatImageStreamError(c, statusCode, errType, message, "", "") {
 		return
 	}
 	c.JSON(statusCode, gin.H{

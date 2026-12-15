@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowUp, AudioLines, Globe2, Mic, PhoneOff, X } from "lucide-react";
 import captureURL from "./realtime-capture.js?url&no-inline";
 import dialogStyles from "./realtime-dialog.css?url&no-inline";
+import { BrandIcon } from "./brand-icon";
 
 const preferredModel = "gpt-realtime-2.1-mini";
 const voiceInstructions = "你是本站的语音对话助手。首次回复用一句自然、简短的中文打招呼并邀请对方说话。之后用用户说话的语言回答，口语自然，回答简洁。";
@@ -485,9 +486,12 @@ export function RealtimeVoice({ apiBase, isSignedIn }: { apiBase: string; isSign
               {queued && <small role="status">将在当前回复结束后发送</small>}
             </form>}
             <footer>
-              <select value={model} onChange={event => setModel(event.currentTarget.value)} disabled={phase !== "idle"} aria-label="语音模型">
-                {models.map(name => <option value={name} key={name}>{name}</option>)}
-              </select>
+              <label className="realtime-model">
+                <BrandIcon model={model} />
+                <select value={model} onChange={event => setModel(event.currentTarget.value)} disabled={phase !== "idle"} aria-label="语音模型">
+                  {models.map(name => <option value={name} key={name}>{name}</option>)}
+                </select>
+              </label>
               {phase === "idle" ? (
                 <button type="button" className="realtime-action" onClick={start}>开始通话</button>
               ) : (

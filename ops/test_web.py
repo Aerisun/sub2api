@@ -16,6 +16,10 @@ class WebPublicationTests(unittest.TestCase):
             'assets/app.js': 'console.log("current")',
             'chat-ui/index.html': '<script src="./assets/chat.js"></script>',
             'chat-ui/assets/chat.js': 'console.log("chat")',
+            'api-guide.html': '<script src="./docs.js?v=1"></script><link rel="stylesheet" href="./docs.css"><img src="./logo.svg">',
+            'docs.js': 'console.log("guide")',
+            'docs.css': 'body {}',
+            'logo.svg': '<svg/>',
         }.items():
             target = root/path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -39,15 +43,26 @@ class WebPublicationTests(unittest.TestCase):
                 publish(source, target, self.public)
             self.assertEqual((target/'index.html').read_bytes(), previous)
 
-    def test_publishes_both_entries_and_keeps_chunks_used_by_open_tabs(self):
+    def test_guide_assets_are_required_before_replacing_live_files(self):
+        for asset in ('docs.js', 'docs.css', 'logo.svg'):
+            with self.subTest(asset=asset), tempfile.TemporaryDirectory() as tmp:
+                source, target = Path(tmp)/'build', Path(tmp)/'www'
+                self.bundle(source)
+                (source/asset).unlink()
+                with self.assertRaisesRegex(ValueError, 'api-guide.html'):
+                    publish(source, target, self.public)
+                self.assertFalse(target.exists())
+
+    def test_publishes_entries_and_keeps_chunks_used_by_open_tabs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); source = root/'build'; target = root/'www'
             self.bundle(source); target.mkdir()
             (target/'old-hash.js').write_text('open tab')
             result = publish(source, target, self.public)
-            self.assertEqual(result['entry_assets_checked'], 2)
+            self.assertEqual(result['entry_assets_checked'], 5)
             self.assertEqual((target/'old-hash.js').read_text(), 'open tab')
-            self.assertEqual(validate_bundle(target, self.public), ['assets/app.js', 'chat-ui/assets/chat.js'])
+            self.assertEqual(validate_bundle(target, self.public),
+                             ['assets/app.js', 'chat-ui/assets/chat.js', 'docs.css', 'docs.js', 'logo.svg'])
             self.assertEqual(gzip.decompress((target/'assets/app.js.gz').read_bytes()), (target/'assets/app.js').read_bytes())
 
     def test_entry_pages_are_replaced_after_all_assets(self):

@@ -51,7 +51,8 @@ import { useChatHistory } from "./use-chat-history";
 import type { Item, Chat } from "./chat-types";
 import { historyRequest } from "./history-api";
 import "./style.css";
-import { BrandIcon, ModelControls } from "./model-controls";
+import { BrandIcon } from "./brand-icon";
+import { ModelControls } from "./model-controls";
 import { RealtimeVoice } from "./realtime-voice";
 import {
   validEffort,
@@ -505,10 +506,7 @@ function App() {
                   <MessageContent className={`message-content${item.role === "user" && item.images?.length ? " user-message-with-images" : ""}`}>
                     {item.role === "assistant" && (
                       <div className="model-label">
-                        <BrandIcon
-                          brand={modelProfile(item.model || "").brand}
-                          color={modelProfile(item.model || "").color}
-                        />
+                        <BrandIcon model={item.model} />
                         {item.model}
                         {item.effort && item.effort !== "default" && (
                           <span className="message-effort">
