@@ -1,5 +1,9 @@
+import json
+from types import SimpleNamespace
 import unittest
-from nvidia_pool.server import prepare_request
+from nvidia_pool.server import (
+    NEMOTRON_SUPER, NEMOTRON_SUPER_UPSTREAM, NvidiaServer, normalize_empty_tool_arguments, prepare_request,
+)
 
 
 class RetiredModelTests(unittest.TestCase):
@@ -21,3 +25,32 @@ class StepTemplateTests(unittest.TestCase):
         value=prepare_request({'model':'stepfun-ai/step-5-preview','reasoning_effort':'max','messages':[{'role':'assistant','reasoning_content':'prior thinking'}]})
         self.assertEqual(value['reasoning_effort'],'max')
         self.assertEqual(value['messages'][0]['reasoning_content'],'prior thinking')
+
+
+class SuperVLTemplateTests(unittest.TestCase):
+    def test_super_separates_public_text_from_the_private_vision_route(self):
+        primary = NEMOTRON_SUPER_UPSTREAM
+        server = object.__new__(NvidiaServer)
+        with self.assertRaises(ValueError):
+            server.prepare_request({'model': primary})
+        request = server.prepare_request({'model': NEMOTRON_SUPER})
+        self.assertEqual(request['model'], primary)
+        self.assertEqual(request['reasoning_effort'], 'none')
+        self.assertTrue(request['stream'])
+        self.assertTrue(request['stream_options']['include_usage'])
+        self.assertEqual(server.prepare_request({'model': NEMOTRON_SUPER, 'reasoning_effort': 'max'})['reasoning_effort'], 'high')
+        with self.assertRaises(ValueError):
+            server.prepare_request({'model': 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'})
+
+    def test_empty_function_arguments_are_normalized_only_for_an_empty_schema(self):
+        wrapped = '{"parameters":"{}"}'
+        functions = [{'name': name, 'arguments': wrapped} for name in ('empty', 'with_parameters')]
+        value = {'choices': [{'message': {'tool_calls': [{'function': f} for f in functions]}}]}
+        definitions = [{'name': 'empty', 'parameters': {'type': 'object', 'properties': {},
+                        'additionalProperties': False}},
+                       {'name': 'with_parameters', 'parameters': {'type': 'object',
+                        'properties': {'parameters': {'type': 'string'}}}}]
+        native = {'tools': [{'type': 'function', 'function': item} for item in definitions]}
+        response = SimpleNamespace(request=SimpleNamespace(content=json.dumps(native).encode()))
+        normalize_empty_tool_arguments(value, response)
+        self.assertEqual([f['arguments'] for f in functions], ['{}', wrapped])

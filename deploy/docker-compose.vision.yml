@@ -18,6 +18,7 @@ services:
     volumes:
       - ../image_hub:/app/image_hub:ro
       - ../internal_tools:/app/internal_tools:ro
+      - ../inference:/app/inference:ro
       - ../nvidia_pool/fixtures:/app/nvidia_pool/fixtures:ro
       - ../secrets/nvidia/internal_key.txt:/app/secrets/nvidia/internal_key.txt:ro
       - ../deployment/private/recovery/state/tools:/app/data

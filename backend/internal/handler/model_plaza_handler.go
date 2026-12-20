@@ -161,6 +161,7 @@ func (h *ModelPlazaHandler) Get(c *gin.Context) {
 	for i := range visible {
 		out = append(out, toModelPlazaGroupDTO(&visible[i], userRates))
 	}
+	c.Header("Cache-Control", "private, no-store")
 	response.Success(c, modelPlazaResponse{
 		Description: rt.Description,
 		Groups:      out,

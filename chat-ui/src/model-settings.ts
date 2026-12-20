@@ -112,6 +112,10 @@ function modelControls(name: string): Omit<ModelProfile, "brand" | "color"> {
       alwaysThinking: false,
       family: "deepseek",
     };
+  if (name === "nemotron-3.5-super-vl") return {
+    efforts: ["none", "low", "high"],
+    alwaysThinking: false, family: "nemotron",
+  };
   if (/^nemotron-3/.test(name)) return {
     efforts: ["none", "low", "medium", "high", "xhigh", "max"],
     alwaysThinking: false, family: "nemotron",
@@ -141,7 +145,8 @@ export function validEffort(model: string, value: string | undefined): Effort {
     deepseek: "low", nemotron: "low", "gemini-web": "low",
   };
   const name = model.toLowerCase().split("/").at(-1);
-  if (name === "nemotron-3.5-lightning" || name === "nemotron-3.5-lightning-30b-a3b") return "none";
+  if (name === "nemotron-3.5-lightning" || name === "nemotron-3.5-lightning-30b-a3b" ||
+      name === "nemotron-3.5-super-vl") return "none";
   return initial[profile.family] || "default";
 }
 export function reasoningParams(

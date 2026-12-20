@@ -582,50 +582,8 @@
       ]
     }
   },
-  "minimax-m3.1-flash": {
-    "name": "minimax-m3.1-flash",
-    "modalities": {
-      "input": [
-        "text",
-        "image"
-      ],
-      "output": [
-        "text"
-      ]
-    }
-  },
   "laguna-xs-2.1": {
     "name": "laguna-xs-2.1"
-  },
-  "nemotron-3-ultra": {
-    "name": "nemotron-3-ultra",
-    "reasoning": true,
-    "options": {
-      "reasoningEffort": "low"
-    },
-    "variants": {
-      "auto": {
-        "reasoningEffort": "auto"
-      },
-      "low": {
-        "reasoningEffort": "low"
-      },
-      "medium": {
-        "reasoningEffort": "medium"
-      },
-      "high": {
-        "reasoningEffort": "high"
-      },
-      "xhigh": {
-        "reasoningEffort": "xhigh"
-      },
-      "max": {
-        "reasoningEffort": "max"
-      },
-      "off": {
-        "reasoningEffort": "none"
-      }
-    }
   },
   "nemotron-3.5-lightning": {
     "name": "nemotron-3.5-lightning",
@@ -657,12 +615,30 @@
       }
     }
   },
-  "step-5-preview": {
-    "name": "step-5-preview",
+  "nemotron-3.5-super-vl": {
+    "name": "nemotron-3.5-super-vl",
+    "limit": {
+      "context": 1000000,
+      "output": 131072
+    },
+    "reasoning": true,
+    "options": {
+      "reasoningEffort": "none"
+    },
+    "variants": {
+      "off": {
+        "reasoningEffort": "none"
+      },
+      "low": {
+        "reasoningEffort": "low"
+      },
+      "high": {
+        "reasoningEffort": "high"
+      }
+    },
     "modalities": {
       "input": [
-        "text",
-        "image"
+        "text"
       ],
       "output": [
         "text"

@@ -25,6 +25,9 @@
   "operator_environment": "deployment/private/config/operator.env",
   "customer_group_id": 9,
   "signup_customer_group_id": 103,
+  "model_publication_exclusions": {
+    "103": ["claude-"]
+  },
   "configuration": {
     "proxy-qualifier": "deployment/private/config/proxy-qualifier.json",
     "codex-watchdog": "deployment/private/config/codex-watchdog.json",

@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock,patch
 
 from internal_tools import vision_monitor as monitor
-from internal_tools.vision_routing import PRIMARY,OMNI
+from internal_tools.vision_routing import DEFAULTS,PRIMARY,OMNI
 from image_hub.concurrency import SlotLimitReached
 from internal_tools import test_vision_quality as quality_fixture
 
@@ -19,7 +19,7 @@ class VisionMonitorTests(unittest.TestCase):
         now=[1000]
         states=[{'id':PRIMARY,'ready':True,'last_success':990},
                 {'id':OMNI,'ready':False,'cooldown':1005}]
-        router=SimpleNamespace(clock=lambda:now[0],active_count=lambda:0,snapshot=lambda:states,probe=Mock())
+        router=SimpleNamespace(models=DEFAULTS,clock=lambda:now[0],active_count=lambda:0,snapshot=lambda:states,probe=Mock())
         with patch.object(monitor,'recognition_request',side_effect=TimeoutError()), \
              patch.object(monitor,'RECOGNITION_UPSTREAM_SLOTS',SimpleNamespace(acquire=lambda **_:nullcontext())):
             monitor.probe_routes(router,'fixture','fixture',due_only=True)
@@ -35,7 +35,7 @@ class VisionMonitorTests(unittest.TestCase):
 
     def check(self,ready):
         good=quality_fixture.VisionQualityTests();good.setUp()
-        router=SimpleNamespace(active_count=lambda:1,snapshot=lambda:[{'id':PRIMARY,'ready':ready}],probe=Mock())
+        router=SimpleNamespace(models=DEFAULTS,active_count=lambda:1,snapshot=lambda:[{'id':PRIMARY,'ready':ready}],probe=Mock())
         calls=[]
         def recognition(url,key,body,**kwargs):
             calls.append((body,kwargs));kwargs['on_text']('fixture output')
@@ -64,7 +64,7 @@ class VisionMonitorTests(unittest.TestCase):
 
     def test_slow_probe_does_not_overrun_service_deadline_or_mark_skipped_backup_failed(self):
         now=[100.0]
-        router=SimpleNamespace(active_count=lambda:0,snapshot=lambda:[{'id':PRIMARY,'ready':True,'updated':1},
+        router=SimpleNamespace(models=DEFAULTS,active_count=lambda:0,snapshot=lambda:[{'id':PRIMARY,'ready':True,'updated':1},
             {'id':OMNI,'ready':True,'updated':2}],probe=Mock())
         def timeout(*args,**kwargs):
             now[0]+=kwargs['timeout']
@@ -79,7 +79,7 @@ class VisionMonitorTests(unittest.TestCase):
         self.assertLessEqual(now[0],135)
 
     def test_older_backup_observation_is_checked_before_a_recent_slow_primary(self):
-        router=SimpleNamespace(active_count=lambda:0,snapshot=lambda:[{'id':PRIMARY,'ready':True,'updated':20},
+        router=SimpleNamespace(models=DEFAULTS,active_count=lambda:0,snapshot=lambda:[{'id':PRIMARY,'ready':True,'updated':20},
             {'id':OMNI,'ready':True,'updated':10}],probe=Mock())
         models=[]
         def request(url,key,body,**kwargs):
@@ -92,7 +92,7 @@ class VisionMonitorTests(unittest.TestCase):
         router.probe.assert_not_called()
 
     def test_recovery_probe_cannot_exceed_customer_execution_capacity(self):
-        router=SimpleNamespace(active_count=lambda:16,snapshot=lambda:[{'id':PRIMARY,'ready':False}],probe=Mock())
+        router=SimpleNamespace(models=DEFAULTS,active_count=lambda:16,snapshot=lambda:[{'id':PRIMARY,'ready':False}],probe=Mock())
         limiter=Mock();limiter.acquire.side_effect=SlotLimitReached()
         with patch.object(monitor,'RECOGNITION_UPSTREAM_SLOTS',limiter),patch.object(monitor,'recognition_request') as request:
             rows=monitor.probe_routes(router,'fixture','fixture')

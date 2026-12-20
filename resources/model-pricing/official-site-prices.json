@@ -4,6 +4,16 @@
   "unit": "1M tokens",
   "policy": "Review all 21 model cards and 3 tool capabilities. Keep verified developer/DeepSeek reference cards and owner-approved image tiers; lower five site token cards to moderate service margins. Local vector/scoring outputs remain free. Tool aliases retain delegated billing and are not flattened into independent model tariffs.",
   "models": {
+    "nemotron-3.5-super-vl": {
+      "source": "https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/apireference",
+      "status": "site_standard",
+      "note": "本站定价，沿用被替换模型的费率。",
+      "pricing": {
+        "input_price": "1",
+        "output_price": "2.7",
+        "cache_read_price": "0.1"
+      }
+    },
     "gpt-realtime-2.1": {
       "source": "https://developers.openai.com/api/docs/pricing#realtime-and-audio-generation-models",
       "status": "developer_standard",

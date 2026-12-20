@@ -46,6 +46,8 @@ var gatewayPickerNames = map[string]string{
 	"nemotron-3.5-lightning":   "Nemotron 3.5 Lightning",
 	"laguna-xs-2.1":            "Laguna XS 2.1",
 	"step-5-preview":           "Step 5 Preview",
+
+	"nemotron-3.5-super-vl": "Nemotron 3.5 Super VL",
 }
 
 func GatewayPickerModelName(modelID string) string {

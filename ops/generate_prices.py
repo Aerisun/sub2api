@@ -48,6 +48,10 @@ def family(model):
 def main():
     token = unified.login()
     group = api.request(f"/api/v1/admin/groups/{CUSTOMER_GROUP_ID}", token)
+    generate(group)
+
+
+def generate(group, *, output=OUTPUT):
     if group["platform"] != "composite" or group["status"] != "active":
         raise RuntimeError("Public price page requires the active customer composite group")
     allowed = set(group["model_allowlist"]["models"])
@@ -95,7 +99,7 @@ def main():
             f'<td><span class="docs-family">{escape(label)}</span><code>{escape(model)}</code></td>'
             f'{cells}<td>{origin}</td></tr>'
         )
-    content = OUTPUT.read_text()
+    content = output.read_text()
     start, end = "<!-- PRICE_ROWS_START -->", "<!-- PRICE_ROWS_END -->"
     if content.count(start) != 1 or content.count(end) != 1:
         raise RuntimeError("Price table markers missing or duplicated")
@@ -124,8 +128,8 @@ def main():
              '工具入口按上表计费，生图选型入口沿用所选模型价格；识图按张、联网搜索按次。'
              '“—”表示没有独立配置该项单价，不代表官方承诺免费。</p></div>')
     content = content.replace('<div class="docs-foot">', notes+'<div class="docs-foot">', 1)
-    OUTPUT.write_text(content)
-    print(f"Published {len(rows)} models to {OUTPUT}")
+    output.write_text(content)
+    print(f"Published {len(rows)} models to {output}")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -149,8 +150,42 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 		platform string
 		name     string
 	}
-	// modelIdx[groupID][platform+modelName] = index into byGroup[groupID].Models
+	// modelIdx[groupID][platform+modelName] indexes the group's public cards.
 	modelIdx := make(map[int64]map[modelKey]int, len(groups))
+	appendModels := func(gid int64, models []SupportedModel) {
+		pg, ok := byGroup[gid]
+		if !ok {
+			return
+		}
+		group := groupEnt[gid]
+		idx := modelIdx[gid]
+		if idx == nil {
+			idx = make(map[modelKey]int, len(models))
+			modelIdx[gid] = idx
+		}
+		for _, m := range models {
+			if !group.ModelAllowlist.Allows(m.Name) &&
+				!(slices.Contains(ToolVisionModels, m.Name) && group.ModelAllowlist.Allows(ToolImageRecognition)) {
+				continue
+			}
+			if pg.Platform == PlatformComposite {
+				if !isConcreteRequestPlatform(m.Platform) {
+					continue
+				}
+			} else if m.Platform != pg.Platform {
+				continue
+			}
+			key := modelKey{platform: m.Platform, name: m.Name}
+			if at, seen := idx[key]; seen {
+				if pg.Models[at].Pricing == nil && m.Pricing != nil {
+					pg.Models[at].Pricing = m.Pricing
+				}
+				continue
+			}
+			idx[key] = len(pg.Models)
+			pg.Models = append(pg.Models, PlazaModel{Name: m.Name, Platform: m.Platform, Pricing: m.Pricing})
+		}
+	}
 	for i := range channels {
 		ch := &channels[i]
 		if ch.Status != StatusActive {
@@ -159,54 +194,25 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 		ch.normalizeBillingModelSource()
 		supported := ch.SupportedModels()
 		fillGlobalPricingFallback(s.pricingService, supported)
-
 		for _, gid := range ch.GroupIDs {
-			pg, ok := byGroup[gid]
-			if !ok {
-				continue
-			}
-			idx := modelIdx[gid]
-			if idx == nil {
-				idx = make(map[modelKey]int, len(supported))
-				modelIdx[gid] = idx
-			}
-			models := supported
-			group := groupEnt[gid]
-			if group.ModelAllowlist.Enabled {
-				for k := range group.ModelPricing {
-					price := &group.ModelPricing[k]
-					for _, name := range price.Models {
-						_, wildcard := splitWildcardSuffix(name)
-						if !wildcard && group.ModelAllowlist.Allows(name) {
-							models = append(models, SupportedModel{Name: name, Platform: price.Platform, Pricing: price})
-						}
-					}
+			appendModels(gid, supported)
+		}
+	}
+	for _, gid := range order {
+		group := groupEnt[gid]
+		if !group.ModelAllowlist.Enabled {
+			continue
+		}
+		var published []SupportedModel
+		for k := range group.ModelPricing {
+			price := &group.ModelPricing[k]
+			for _, name := range price.Models {
+				if _, wildcard := splitWildcardSuffix(name); !wildcard && group.ModelAllowlist.Allows(name) {
+					published = append(published, SupportedModel{Name: name, Platform: price.Platform, Pricing: price})
 				}
-			}
-			for _, m := range models {
-				if pg.Platform == PlatformComposite {
-					if !isConcreteRequestPlatform(m.Platform) {
-						continue
-					}
-				} else if m.Platform != pg.Platform {
-					continue
-				}
-				key := modelKey{platform: m.Platform, name: m.Name}
-				if at, seen := idx[key]; seen {
-					// 先见者胜；仅当已存条目无定价而新条目有定价时升级。
-					if pg.Models[at].Pricing == nil && m.Pricing != nil {
-						pg.Models[at].Pricing = m.Pricing
-					}
-					continue
-				}
-				idx[key] = len(pg.Models)
-				pg.Models = append(pg.Models, PlazaModel{
-					Name:     m.Name,
-					Platform: m.Platform,
-					Pricing:  m.Pricing,
-				})
 			}
 		}
+		appendModels(gid, published)
 	}
 
 	officialMemo := make(map[string]*PlazaOfficialPricing)
@@ -250,7 +256,9 @@ func (s *ModelPlazaService) standardToolEntries(models []PlazaModel, group *Grou
 	out := make([]PlazaModel, 0, len(models)+3)
 	for _, model := range models {
 		byName[model.Name] = model
-		if !strings.HasPrefix(strings.ToLower(model.Name), "gpt-image-") && model.Name != ToolImageGeneration && model.Name != ToolImageRecognition && model.Name != ToolWebSearch {
+		if !strings.HasPrefix(strings.ToLower(model.Name), "gpt-image-") &&
+			!slices.Contains(ToolVisionModels, model.Name) &&
+			model.Name != ToolImageGeneration && model.Name != ToolImageRecognition && model.Name != ToolWebSearch {
 			out = append(out, model)
 		}
 	}

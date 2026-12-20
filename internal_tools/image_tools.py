@@ -2,6 +2,7 @@
 import base64
 from contextlib import contextmanager
 from copy import deepcopy
+import hashlib
 import json
 import logging
 import os
@@ -15,8 +16,15 @@ from internal_tools.errors import ToolError
 from internal_tools.search_contract import public_url
 from internal_tools.web_search import authorized_models, now
 from internal_tools.recognition_transport import recognition_request
-from internal_tools.vision_routing import VisionRouter
+from internal_tools.vision_routing import QINIU_GLM, VisionRouter
 from internal_tools.vision_quality import controls as vision_controls
+
+try:
+    from inference.reranker.scripts.result_cache import ExactResultCache
+except ModuleNotFoundError as error:
+    if error.name != "inference":
+        raise
+    ExactResultCache = None
 
 ROUTER = VisionRouter()
 
@@ -218,6 +226,39 @@ class ImageRecognitionExecutor:
         if type(limit) is not int or not 1<=limit<=4096:raise invalid("max_output_tokens 必须为 1–4096",RECOGNITION,"max_output_tokens")
         models=authorized_models(self.credential,self.gateway,self.headers)
         if not can_recognize(models):raise ToolError(403,"当前密钥未开通识图工具","permission_denied")
+        if RECOGNITION_CACHE is None or not images[0].startswith("data:image/"):
+            return self.recognize(images, prompt, limit, models, queue_deadline, call_id)
+
+        # Immutable inputs only. Permissions are checked before looking up a
+        # result, and an upstream account/key rotation cannot invalidate it.
+        scope = json.dumps([self.credential, self.gateway, prompt, limit, ROUTER.models],
+                           ensure_ascii=False, sort_keys=True).encode()
+        digest = hashlib.sha256(scope)
+        digest.update(b"\0")
+        digest.update(images[0].encode())
+        key = digest.digest()
+        mode, value = RECOGNITION_CACHE.claim(key)
+        if mode == "wait":
+            wait = max(0, queue_deadline + RECOGNITION_EXECUTION_SECONDS - time.monotonic())
+            if not value.ready.wait(wait) or value.response[0] != 200:
+                raise ToolError(503, "共享识图请求未完成，请稍后重试", "upstream_unavailable", retryable=True)
+            value = value.response
+        if mode in ("hit", "wait"):
+            result = json.loads(value[1])
+            result.update(id=call_id, cached=True,
+                          usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                          billing={"mode": "per_image", "images": 0})
+            return result
+
+        response = (503, b"")
+        try:
+            result = self.recognize(images, prompt, limit, models, queue_deadline, call_id)
+            response = (200, json.dumps(result, ensure_ascii=False).encode())
+            return result
+        finally:
+            RECOGNITION_CACHE.finish(key, value, response, 1)
+
+    def recognize(self, images, prompt, limit, models, queue_deadline, call_id):
         selected=VISION_MODEL
         payload={"model":selected,"stream":False,"max_tokens":limit,"reasoning_effort":"off","messages":[
             {"role":"system","content":VISION_SYSTEM_PROMPT},
@@ -280,14 +321,17 @@ class ImageRecognitionExecutor:
                                         'remaining_ms':max(0,round((deadline-time.monotonic())*1000))}))
                                 if not routed or not safe or not transient or time.monotonic()>=deadline:raise
                                 attempts[model]=attempts.get(model,0)+1
-                                if attempts[model]<2 or error.status==429:
+                                alternate_ready = (any(route["id"] == QINIU_GLM for route in ROUTER.models) and
+                                                   ROUTER.has_ready(excluded))
+                                if not alternate_ready and (attempts[model]<2 or error.status==429):
                                     # Reuse the same quality model after a
                                     # pre-output queue/transport failure. The
                                     # provider scheduler avoids its failed key.
                                     excluded.discard(model)
                                 delay=getattr(error,'retry_after',None)
                                 if delay is None:delay=min(2,.4*attempts[model])
-                                retry_until=min(deadline,time.monotonic()+max(.05,delay))
+                                retry_until = (time.monotonic() if alternate_ready else
+                                               min(deadline,time.monotonic()+max(.05,delay)))
                                 last_error=error
                             else:
                                 if lease:ROUTER.finish(lease,True,first_text[0] if first_text else (time.monotonic()-attempt_started)*1000)
@@ -307,3 +351,15 @@ class ImageRecognitionExecutor:
                             details={"tool":RECOGNITION,"limit":RECOGNITION_SLOTS.limit}) from None
 
         return {"id":call_id,"name":RECOGNITION,"status":"completed","output":{"text":text,"image_count":len(images),"metadata":{"analyzed_at":stamp}},"usage":value["usage"],"cached":False,"billing":{"mode":"per_image","images":len(images)}}
+
+
+RECOGNITION_CACHE = None
+if ExactResultCache is not None:
+    class RecognitionCache(ExactResultCache):
+        @staticmethod
+        def valid(response, count):
+            # The executor returns successfully only after receiving the
+            # description and actual billing usage from the gateway.
+            return response[0] == 200
+
+    RECOGNITION_CACHE = RecognitionCache(ttl=600, max_entries=1024, max_bytes=16 * 1024 * 1024)

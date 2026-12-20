@@ -97,8 +97,21 @@ func prepareDomesticChatControls(chatBody, original []byte, model, protocol stri
 		return json.Marshal(out)
 	}
 	if portable {
+		preferDirectAnswer := name == "nemotron-3.5-super-vl"
+		template := gjson.GetBytes(original, "chat_template_kwargs")
+		if preferDirectAnswer && template.IsObject() {
+			out["chat_template_kwargs"] = json.RawMessage(template.Raw)
+			disabled = disabled || template.Get("enable_thinking").Type == gjson.False
+		}
 		if effort == "" || effort == "auto" {
+			thinkingType := gjson.GetBytes(original, "thinking.type").String()
+			explicitlyEnabled := gjson.GetBytes(original, "enable_thinking").Bool() ||
+				template.Get("enable_thinking").Bool() ||
+				thinkingType == "enabled" || thinkingType == "adaptive"
 			effort = "low"
+			if preferDirectAnswer && !explicitlyEnabled {
+				effort = "none"
+			}
 		}
 		if disabled {
 			effort = "none"

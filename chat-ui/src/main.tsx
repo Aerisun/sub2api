@@ -207,10 +207,18 @@ function App() {
     };
   }, []);
   useEffect(() => {
+    const controller = new AbortController();
+    let loading = false;
+    let lastRefresh = 0;
     setLoadingModels(true);
-    api("/chat/models")
-      .then((r) => r.json())
-      .then((body) => {
+    async function refreshModels(initial = false) {
+      if (loading || Date.now() - lastRefresh < 30_000) return;
+      loading = true;
+      lastRefresh = Date.now();
+      try {
+        const response = await api("/chat/models", { cache: "no-store", signal: controller.signal });
+        const body = await response.json();
+        if (controller.signal.aborted) return;
         const available = (body.data || [])
           .map((m: { id: string }) => m.id)
           .filter(
@@ -219,10 +227,21 @@ function App() {
           )
           .sort();
         setModels(available);
-        setError(available.length ? "" : "暂无可用的对话模型");
-      })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoadingModels(false));
+        if (initial) setError(available.length ? "" : "暂无可用的对话模型");
+      } catch (error) {
+        if (initial && !controller.signal.aborted) setError((error as Error).message);
+      } finally {
+        loading = false;
+        if (initial && !controller.signal.aborted) setLoadingModels(false);
+      }
+    }
+    const refreshOnFocus = () => { void refreshModels(); };
+    void refreshModels(true);
+    window.addEventListener("focus", refreshOnFocus);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", refreshOnFocus);
+    };
   }, [reload]);
   function updateMessages(
     chatID: string,

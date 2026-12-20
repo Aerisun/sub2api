@@ -22,8 +22,7 @@ FAMILIES = (
 )
 # Keep in sync with chatModelHasNativeVision in backend/internal/handler/chat_image_tool.go.
 VERIFIED_IMAGE_MODELS = {
-    'qwen3.8-flash', 'deepseek-v4.1-flash-1017', 'glm-5.3-flash', 'minimax-m3.1-flash',
-    'step-5-preview', 'claude-sonnet-4-6',
+    'qwen3.8-flash', 'deepseek-v4.1-flash-1017', 'glm-5.3-flash', 'claude-sonnet-4-6',
     'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2',
 }
 # Endpoint constraints, checked against Qiniu's model_constraints and NVIDIA model cards.
@@ -35,8 +34,13 @@ MODEL_LIMITS = {
     'gpt-6.1-terra': (872000,128000),
     'deepseek-v4.1-flash-1017': (1000000,384000),
     'qwen3.8-flash': (1000000,128000),
+    'nemotron-3.5-super-vl': (1000000,131072),
     **{model: (1050000, 128000) for model in ('gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna',
                                             'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna')},
+}
+
+NVIDIA_REASONING = {
+    'nemotron-3.5-super-vl': ('none', 'low', 'high'),
 }
 
 
@@ -98,7 +102,14 @@ def chat_model_catalog(models):
         if model in MODEL_LIMITS:
             context, output = MODEL_LIMITS[model]
             entry['limit'] = {'context': context, 'output': min(output, context)}
-        if model.lower().startswith(('deepseek-v4.1-flash', 'nemotron-')):
+        if model in NVIDIA_REASONING:
+            levels = NVIDIA_REASONING[model]
+            entry['reasoning'] = True
+            entry['options'] = {'reasoningEffort': levels[0]}
+            entry['variants'] = {('off' if level == 'none' else level): {'reasoningEffort': level}
+                                 for level in levels}
+            entry['modalities'] = {'input': ['text'], 'output': ['text']}
+        elif model.lower().startswith(('deepseek-v4.1-flash', 'nemotron-')):
             entry['reasoning'] = True
             entry['options'] = {'reasoningEffort': 'low'}
             entry['variants'] = {effort: {'reasoningEffort': effort}
@@ -139,9 +150,9 @@ def guide_models(group):
     return ordered(models)
 
 
-def generate(group):
+def generate(group, *, guide_path=GUIDE, catalog_path=None):
     models = guide_models(group)
-    content = GUIDE.read_text()
+    content = guide_path.read_text()
     start, end = '<!-- MODEL_IDS_START -->', '<!-- MODEL_IDS_END -->'
     if content.count(start) != 1 or content.count(end) != 1:
         raise RuntimeError('Guide model catalog markers missing or duplicated')
@@ -152,8 +163,8 @@ def generate(group):
                             lambda match: match[1] + str(len(models)) + ' 个模型' + match[2], content)
     if count != 1:
         raise RuntimeError('Guide model count missing or duplicated')
-    GUIDE.write_text(content)
-    catalog_path = ROOT / 'frontend/src/config/aerisunModels.json'
+    guide_path.write_text(content)
+    catalog_path = catalog_path or ROOT / 'frontend/src/config/aerisunModels.json'
     catalog_path.parent.mkdir(parents=True, exist_ok=True)
     catalog = chat_model_catalog(models)
     catalog_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + '\n')

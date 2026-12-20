@@ -109,7 +109,10 @@ func TestChatNativeVisionCatalogueIncludesOnlyVerifiedNativeModels(t *testing.T)
 	require.NoError(t, err)
 	var catalogue map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(data, &catalogue))
-	helperModels := map[string]bool{"glm-5.2": true, "glm-5.3": true, "Nemotron-3.5": true}
+	helperModels := map[string]bool{
+		"nemotron-3.5-lightning": true, "laguna-xs-2.1": true,
+		"nemotron-3-ultra": true, "nemotron-3.5-super-vl": true,
+	}
 	for model := range catalogue {
 		require.Equal(t, !helperModels[model], chatModelHasNativeVision(model), model)
 		require.Equal(t, !helperModels[model], chatModelHasNativeVision("provider/"+strings.ToUpper(model)), model)

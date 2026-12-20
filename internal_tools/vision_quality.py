@@ -19,6 +19,8 @@ def controls(model,limit):
     # reasoning budget. Very short explicit answers keep their token allowance.
     if model=='nvidia/nemotron-3.5-super-vl-120b-a12b' and limit>=512:
         return {'reasoning_effort':'minimal','reasoning_budget':256}
+    if model in ('internal-image-recognition-glm', 'z-ai/glm-5.3-flash'):
+        return {'reasoning_effort': 'low'}
     return {'reasoning_effort':'off'}
 
 def accepts(text):

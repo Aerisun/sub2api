@@ -16,7 +16,9 @@ from qiniu_pool.server import Pool, Lease, Member, Server, Unavailable, MAX_BODY
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT/'deployment/private/config/nvidia-pool.json'
-PRIVATE_VISION_MODELS = frozenset(('nvidia/nemotron-3.5-super-vl-120b-a12b','nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'))
+NEMOTRON_SUPER = 'nemotron-3.5-super-vl'
+NEMOTRON_SUPER_UPSTREAM = 'nvidia/nemotron-3.5-super-vl-120b-a12b'
+PRIVATE_VISION_MODELS = frozenset((NEMOTRON_SUPER_UPSTREAM,'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'))
 
 
 class ModelUnavailable(Unavailable):
@@ -383,23 +385,42 @@ class NvidiaPool(Pool):
 
 def prepare_request(body):
     out = dict(body)
-    for field in ('thinking','reasoning','chat_template_kwargs'):
+    for field in ('thinking','reasoning','chat_template_kwargs','stream_options'):
         if out.get(field) is not None and not isinstance(out[field],dict):
             raise ValueError(field+' must be an object')
     name = out['model'].rsplit('/',1)[-1]
+    # The text route has its own cooldowns. Both routes still use the same
+    # provider model, credentials and per-key request limits.
+    if out['model'] == NEMOTRON_SUPER:
+        out['model'] = NEMOTRON_SUPER_UPSTREAM
     thinking = out.get('thinking') or {}
     kwargs = dict(out.get('chat_template_kwargs') or {})
     requested_effort = out.get('reasoning_effort') or (out.get('reasoning') or {}).get('effort') or kwargs.get('reasoning_effort')
     effort = str(requested_effort or 'low').lower().replace('-','')
     enable_thinking = out.get('enable_thinking')
     disabled = (thinking.get('type')=='disabled' or enable_thinking is False or effort in ('off','none'))
+    if name == NEMOTRON_SUPER and kwargs.get('enable_thinking') is False:
+        disabled = True
     if effort not in ('auto','low','minimal','medium','high','xhigh','max','none','off'):
         raise ValueError('Unsupported effort')
     for field in ('prompt_cache_key','conversation_id','metadata','prompt_cache_options','reasoning','thinking','enable_thinking'):
         out.pop(field,None)
     if 'max_completion_tokens' in out:
         out.setdefault('max_tokens',out.pop('max_completion_tokens'))
-    if name.startswith('nemotron-3'):
+    if name == NEMOTRON_SUPER and not has_images(body):
+        out.pop('reasoning_budget', None)
+        kwargs.pop('reasoning_effort', None)
+        explicitly_enabled = (enable_thinking is True or kwargs.get('enable_thinking') is True
+                              or thinking.get('type') in ('enabled', 'adaptive'))
+        if disabled or not (requested_effort or explicitly_enabled):
+            level = 'none'
+        elif effort in ('medium', 'high', 'xhigh', 'max'):
+            level = 'high'
+        else:
+            level = 'low'
+        out['reasoning_effort'] = level
+        kwargs['enable_thinking'] = level != 'none'
+    elif name.startswith('nemotron-3'):
         out.pop('reasoning_effort',None)
         kwargs.setdefault('enable_thinking',not disabled)
         if disabled:
@@ -448,6 +469,31 @@ def has_images(body):
         for part in (message.get('content') if isinstance(message.get('content'),list) else []))
 
 
+def normalize_empty_tool_arguments(value, response):
+    wrapped = []
+    for choice in value['choices']:
+        for call in choice['message'].get('tool_calls') or ():
+            function = call.get('function') or {}
+            try:
+                arguments = json.loads(function.get('arguments') or '{}')
+            except (TypeError, ValueError):
+                continue
+            if arguments in ({'parameters': '{}'}, {'parameters': {}}):
+                wrapped.append(function)
+    if not wrapped:
+        return
+    tools = json.loads(response.request.content).get('tools') or []
+    empty_schema = {'type': 'object', 'properties': {}, 'additionalProperties': False}
+    definitions = (tool.get('function') for tool in tools
+                   if isinstance(tool, dict) and tool.get('type') == 'function')
+    empty_functions = {definition.get('name') for definition in definitions
+                       if isinstance(definition, dict) and isinstance(definition.get('name'), str)
+                       and definition.get('parameters') == empty_schema}
+    for function in wrapped:
+        if function.get('name') in empty_functions:
+            function['arguments'] = '{}'
+
+
 class NvidiaServer(Server):
     handler_class = NvidiaHandler
     pool_class = NvidiaPool
@@ -486,14 +532,17 @@ class NvidiaServer(Server):
             except (httpx.HTTPError,OSError,RuntimeError,ValueError):pass
             self.completed_drains.release()
     def prepare_request(self, body):
-        if body.get("model") in PRIVATE_VISION_MODELS and not has_images(body):
+        model = body.get('model')
+        if model in PRIVATE_VISION_MODELS and not has_images(body):
             raise ValueError("Private vision models require an image")
+        if model == NEMOTRON_SUPER and has_images(body):
+            raise ValueError('The public chat route accepts text input')
         out=prepare_request(body)
         if body['model'].rsplit('/',1)[-1]=='step-5-preview' and has_images(body):
             from nvidia_pool.image_fetch import inline_remote_images
             from nvidia_pool.images import normalize_images
             out=normalize_images(inline_remote_images(out))
-        if has_images(body) and not body.get('stream') and body.get('n',1)==1 and not body.get('logprobs'):
+        if (model == NEMOTRON_SUPER or has_images(body)) and not body.get('stream') and body.get('n',1)==1 and not body.get('logprobs'):
             # Read real provider deltas even for JSON clients. Waiting for an
             # entire reasoning answer inside a first-output timeout causes
             # healthy long generations to be repeatedly cancelled. Explicit
@@ -569,6 +618,7 @@ class NvidiaServer(Server):
             choices=value.get('choices') or []
             if not choices or choices[0].get('finish_reason') not in ('stop','length','tool_calls','function_call'):
                 raise ValueError('Incomplete upstream generation')
+            normalize_empty_tool_arguments(value, response)
             return json.dumps(value,ensure_ascii=False,separators=(',',':')).encode()
         except (HubError,httpx.HTTPError,ValueError,OSError,TypeError,KeyError,UnicodeError):
             raise IncompleteGeneration(semantic) from None

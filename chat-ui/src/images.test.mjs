@@ -10,8 +10,9 @@ test('vision availability follows the shared model catalog', () => {
     assert.equal(supportsImages(model), true, model);
   }
   assert.equal(supportsImages('unknown-model'), false);
-  for (const current of ['glm-5.3-flash', 'step-5-preview', 'claude-sonnet-5-5', 'DeepSeek-V4.1-Flash-1017']) assert.equal(supportsImages(current), true, current);
-  for (const retired of ['glm-5.2', 'glm-5.3', 'gemini-4-carbon', 'gemini-4-neon', 'gemini-4-neon-cc-format']) assert.equal(supportsImages(retired), false);
+  for (const current of ['glm-5.3-flash', 'claude-sonnet-5-5', 'DeepSeek-V4.1-Flash-1017']) assert.equal(supportsImages(current), true, current);
+  assert.equal(supportsImages('nemotron-3.5-super-vl'), false);
+  for (const retired of ['glm-5.2', 'glm-5.3', 'gemini-4-carbon', 'gemini-4-neon', 'gemini-4-neon-cc-format', 'step-5-preview', 'minimax-m3.1-flash']) assert.equal(supportsImages(retired), false, retired);
 });
 test('direct vision keeps the existing browser-only or server-backed storage policy',()=>{
   for(const model of ['Nemotron-3.5','nvidia/Nemotron-3.5','unknown-model'])assert.equal(usesStoredImages(model),false,model);

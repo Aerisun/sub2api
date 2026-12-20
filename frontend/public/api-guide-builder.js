@@ -206,7 +206,7 @@
       try {
         const response = await fetch(apiBase + (token ? '/groups/available' : '/model-plaza'), {
           headers: token ? { Authorization: 'Bearer ' + token } : {},
-          signal: controller.signal, credentials: 'same-origin',
+          signal: controller.signal, credentials: 'same-origin', cache: 'no-store',
         });
         if (!response.ok) return;
         const payload = await response.json();
@@ -215,17 +215,17 @@
           if (!Array.isArray(payload.data)) return;
           groups = payload.data;
         } else {
-          const models = payload.data?.groups?.find(group => group.id === 9)?.models;
-          if (!models?.length) return;
-          publicModels = models.map(item => item.name);
-          // The plaza bills the image tool as one entry, the guide lists its individual IDs.
-          if (publicModels.includes('image_generation')) publicModels.push(...modelsByKind('image'));
+          if (!Array.isArray(payload.data?.groups)) return;
+          const models = payload.data.groups.find(group => group.id === 9)?.models ?? [];
+          publicModels = [...new Set(models.flatMap(item => [item.name,
+            ...(item.tool_models ?? []).map(option => option.name)]))];
         }
         if (updateCatalog()) renderAll();
       } catch {
         // An unavailable catalog must not interrupt the independent key picker.
       } finally {
         clearTimeout(timeout);
+        if (catalogRequest === controller) catalogRequest = null;
       }
     }
 
@@ -323,7 +323,9 @@
         const name = id.toLowerCase();
         if (published.has(name) || toolIds.has(name) || added.has(name) ||
             !/^[a-z0-9][a-z0-9._:/-]{0,199}$/.test(name)) continue;
-        const button = catalog[0].cloneNode(false);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'docs-model-id docs-copy btn btn-secondary';
         button.dataset.modelId = button.dataset.copy = button.textContent = id;
         button.dataset.modelKind = name.startsWith('gpt-realtime-') ? 'realtime'
           : name.startsWith('gpt-image-') ? 'image' : name.includes('-rerank-') ? 'rerank'
@@ -586,7 +588,11 @@
     window.addEventListener('storage', event => {
       if (event.key === 'auth_token' || event.key === 'auth_user' || event.key === null) loadKeys();
     });
-    window.addEventListener('focus', () => { if (!keyRequest && authToken() !== loadedToken) loadKeys(); });
+    window.addEventListener('focus', () => {
+      if (keyRequest) return;
+      if (authToken() !== loadedToken) loadKeys();
+      else if (!catalogRequest) loadCatalog(loadedToken, requestVersion);
+    });
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && (authToken() !== loadedToken || keyState === 'error')) loadKeys();
     });

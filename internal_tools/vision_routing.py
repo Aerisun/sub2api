@@ -11,6 +11,8 @@ from image_hub.concurrency import configured_limit
 
 PRIMARY='nvidia/nemotron-3.5-super-vl-120b-a12b'
 OMNI='nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'
+QINIU_GLM='internal-image-recognition-glm'
+QINIU_GLM_UPSTREAM='z-ai/glm-5.3-flash'
 # Quality tiers are stable across transient queue spikes. Latency balances only
 # equivalent models; a fast small model must not displace the stronger primary.
 DEFAULTS=[{'id':PRIMARY,'prior_ms':2000,'ready':True,'tier':0},
@@ -20,7 +22,9 @@ ROOT=Path(__file__).resolve().parents[1]
 class VisionRouter:
     def __init__(self,path=None,models=None,clock=time.time,capacity=None):
         self.path=Path(path or os.environ.get('IMAGE_RECOGNITION_ROUTING_DB',ROOT/'data/image-recognition-routing.sqlite3'))
-        self.models=models or DEFAULTS;self.clock=clock
+        configured = ([{'id': QINIU_GLM, 'prior_ms': 4500, 'ready': True, 'tier': -1}, *DEFAULTS]
+                      if os.environ.get('IMAGE_RECOGNITION_PREFER_QINIU') == '1' else DEFAULTS)
+        self.models=models or configured;self.clock=clock
         self.capacity=capacity if capacity is not None else configured_limit('IMAGE_RECOGNITION_CONCURRENCY',64)
         if type(self.capacity) is not int or not 1 <= self.capacity <= 1024:
             raise ValueError('Vision routing capacity must be between 1 and 1024')

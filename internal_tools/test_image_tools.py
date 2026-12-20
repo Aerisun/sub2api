@@ -78,6 +78,24 @@ class ImageToolTests(unittest.TestCase):
   self.assertEqual(result['output']['text'],'红色');self.assertNotIn(IMAGE,json.dumps(result))
   self.assertNotIn('model',RECOGNITION_DEFINITION['inputSchema']['properties'])
 
+ def test_recognition_cache_is_scoped_and_unbilled(self):
+  raw={'choices':[{'message':{'content':'红色'}}],'usage':{'total_tokens':22}}
+  with patch('internal_tools.image_tools.authorized_models',return_value={'image_recognition'}) as auth, \
+       patch('internal_tools.image_tools.recognition_request',return_value=(200,raw)) as request:
+   owner=ImageRecognitionExecutor('sk-user')
+   first=owner({'image':IMAGE,'prompt':'颜色'},'first')
+   cached=owner({'image':IMAGE,'prompt':'颜色'},'second')
+   separate=ImageRecognitionExecutor('sk-other')({'image':IMAGE,'prompt':'颜色'},'other')
+   auth.return_value=set()
+   with self.assertRaises(HubError):
+    owner({'image':IMAGE,'prompt':'颜色'},'denied')
+  self.assertEqual(request.call_count,2)
+  self.assertFalse(first['cached']);self.assertFalse(separate['cached'])
+  self.assertTrue(cached['cached']);self.assertEqual(cached['id'],'second')
+  self.assertEqual(cached['output'],first['output'])
+  self.assertEqual(cached['billing']['images'],0)
+  self.assertEqual(cached['usage']['total_tokens'],0)
+
  def test_retired_vision_only_keys_do_not_gain_recognition_permission(self):
   for model in ('glm-5.2','glm-5.3','glm-5.3-flash'):
    with self.subTest(model=model),patch('internal_tools.image_tools.authorized_models',return_value={model}),patch('internal_tools.image_tools.recognition_request') as request,self.assertRaises(HubError) as error:
@@ -141,9 +159,11 @@ def isolated_router(self):
  import tempfile
  from pathlib import Path
  from internal_tools.vision_routing import VisionRouter
+ from internal_tools.image_tools import RecognitionCache
  from image_hub.concurrency import FileSlotPool
  directory=tempfile.TemporaryDirectory();self.addCleanup(directory.cleanup)
  mock=patch('internal_tools.image_tools.ROUTER',VisionRouter(Path(directory.name)/'routing.db'));mock.start();self.addCleanup(mock.stop)
+ mock=patch('internal_tools.image_tools.RECOGNITION_CACHE',RecognitionCache());mock.start();self.addCleanup(mock.stop)
  for name,limit,folder in [('RECOGNITION_SLOTS',64,'accepted'),('RECOGNITION_UPSTREAM_SLOTS',16,'upstream')]:
   mock=patch('internal_tools.image_tools.'+name,FileSlotPool(limit,Path(directory.name)/folder));mock.start();self.addCleanup(mock.stop)
 ImageToolTests.setUp=isolated_router

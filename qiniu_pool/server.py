@@ -564,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
                         pool.remember_route(logical, logical_affinity, model)
                         success = True
                         pool.release(lease,lease_model,True)
-                        self.reply(200, data, upstream_model=model)
+                        self.reply(200, data, upstream_model=native["model"])
                         return
                     if "text/event-stream" not in response.headers.get("Content-Type", ""):
                         raise ValueError("Upstream did not return an event stream")
@@ -613,7 +613,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header("Content-Type", "text/event-stream")
                     self.send_header("Cache-Control", "no-cache")
                     self.send_header("X-Accel-Buffering", "no")
-                    self.send_header("X-Sub2api-Upstream-Model", model)
+                    self.send_header("X-Sub2api-Upstream-Model", native["model"])
                     self.send_header("Transfer-Encoding", "chunked")
                     if terminal is not None:
                         # Provider cleanup must not delay a completed caller or

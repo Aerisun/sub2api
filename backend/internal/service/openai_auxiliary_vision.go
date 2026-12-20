@@ -344,6 +344,10 @@ func (s *OpenAIGatewayService) describeAuxiliaryImage(ctx context.Context, accou
 		{account.getExtraInt("image_bridge_fallback_account_id"), account.getExtraString("image_bridge_fallback_model")},
 	}
 	var lastErr error
+	attemptTimeout := auxiliaryVisionAttemptTimeout
+	if seconds := account.getExtraInt("image_bridge_attempt_seconds"); seconds >= 4 && seconds < int(auxiliaryVisionAttemptTimeout/time.Second) {
+		attemptTimeout = time.Duration(seconds) * time.Second
+	}
 	for _, target := range targets {
 		if target.id <= 0 || target.model == "" {
 			continue
@@ -351,7 +355,7 @@ func (s *OpenAIGatewayService) describeAuxiliaryImage(ctx context.Context, accou
 		if err := ctx.Err(); err != nil {
 			return "", auxiliaryVisionUsage{}, err
 		}
-		attemptCtx, cancel := context.WithTimeout(ctx, auxiliaryVisionAttemptTimeout)
+		attemptCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
 		description, usage, err := s.describeAuxiliaryImageAttempt(attemptCtx, account, int64(target.id), target.model, imageURL)
 		cancel()
 		if err == nil {
