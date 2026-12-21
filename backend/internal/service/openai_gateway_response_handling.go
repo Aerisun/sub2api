@@ -1587,7 +1587,12 @@ func openAICacheCreationTokensFromUsage(value gjson.Result) int {
 }
 
 func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, originalModel, mappedModel string) (*openaiNonStreamingResult, error) {
-	body, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
+	read := readUpstreamResponseBodyLimited
+	eventStream := isEventStreamResponse(resp.Header)
+	if eventStream {
+		read = readCompletedResponsesSSE
+	}
+	body, err := readUpstreamResponseWithLimit(resp.Body, s.cfg, c, openAITooLargeError, read)
 	if err != nil {
 		return nil, err
 	}
@@ -1604,7 +1609,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	// Detect SSE responses for ALL account types via Content-Type header.
 	// Some OpenAI-compatible upstreams (including other sub2api instances)
 	// may return SSE even when stream=false was requested.
-	if isEventStreamResponse(resp.Header) {
+	if eventStream {
 		return s.handleSSEToJSON(resp, c, account, body, originalModel, mappedModel)
 	}
 	// bodyLooksLikeSSE is a line-level heuristic: real SSE framing requires

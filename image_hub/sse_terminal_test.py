@@ -38,3 +38,16 @@ class SSETerminalTests(unittest.TestCase):
         self.assertFalse(terminal.usage_seen)
         final=b'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}\n\n'
         self.assertEqual(terminal.feed(final),len(final))
+
+    def test_tool_calls_wait_for_usage_before_crossing_the_terminal_boundary(self):
+        terminal = SSETerminal(complete_on_usage=True)
+        self.assertIsNone(terminal.feed(b'data: {"choices":[{"finish_reason":"tool_calls"}]}\n\n'))
+        final = b'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2}}\n\n'
+        self.assertEqual(terminal.feed(final + b': provider keepalive\n\n'), len(final))
+
+    def test_anthropic_terminal_requires_a_complete_native_stop_event(self):
+        terminal = SSETerminal(anthropic=True)
+        self.assertIsNone(terminal.feed(b'event: message_stop\n'))
+        self.assertIsNone(terminal.feed(b'data: {"type":"message_stop"}\n'))
+        self.assertEqual(terminal.feed(b'\n: provider keepalive\n\n'), 1)
+        self.assertTrue(terminal.explicit_done)

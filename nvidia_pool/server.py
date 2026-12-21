@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT/'deployment/private/config/nvidia-pool.json'
 NEMOTRON_SUPER = 'nemotron-3.5-super-vl'
 NEMOTRON_SUPER_UPSTREAM = 'nvidia/nemotron-3.5-super-vl-120b-a12b'
+TEXT_JSON_OVER_SSE = frozenset((NEMOTRON_SUPER, 'nvidia/nemotron-3.5-lightning-30b-a3b', 'poolside/laguna-xs-2.1'))
 PRIVATE_VISION_MODELS = frozenset((NEMOTRON_SUPER_UPSTREAM,'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'))
 
 
@@ -501,9 +502,10 @@ class NvidiaServer(Server):
     retry_transport_errors = True
     finish_error_stream = True
     sanitize = staticmethod(sanitized)
-    def stream_terminal(self,body):
-        from image_hub.sse_terminal import SSETerminal
-        return SSETerminal(complete_on_usage=has_images(body) and body.get('n',1)==1)
+    def stream_terminal(self,body,*,anthropic=False):
+        terminal = Server.stream_terminal(self, body, anthropic=anthropic)
+        terminal.complete_on_usage |= has_images(body) and body.get('n',1)==1
+        return terminal
 
     def first_event_ready(self,event,body):
         metadata=body.get('metadata')
@@ -542,7 +544,8 @@ class NvidiaServer(Server):
             from nvidia_pool.image_fetch import inline_remote_images
             from nvidia_pool.images import normalize_images
             out=normalize_images(inline_remote_images(out))
-        if (model == NEMOTRON_SUPER or has_images(body)) and not body.get('stream') and body.get('n',1)==1 and not body.get('logprobs'):
+        if ((model in TEXT_JSON_OVER_SSE or has_images(body)) and not body.get('stream')
+                and body.get('n',1)==1 and not any(body.get(field) for field in ('logprobs', 'top_logprobs', 'functions', 'function_call'))):
             # Read real provider deltas even for JSON clients. Waiting for an
             # entire reasoning answer inside a first-output timeout causes
             # healthy long generations to be repeatedly cancelled. Explicit
@@ -604,19 +607,23 @@ class NvidiaServer(Server):
                     ('content','reasoning_content','reasoning','thinking','tool_calls','function_call'))
                     for choice in value.get('choices',[]) if isinstance(choice,dict))
         def lines():
+            size = 0
             for line in response.iter_lines():
                 now=time.monotonic()
                 if (deadline and now>=deadline) or (not semantic and pre_deadline and now>=pre_deadline):
                     raise TimeoutError('Upstream response deadline exceeded')
                 if len(line)>2*1024*1024:raise ValueError('Oversized upstream event')
                 raw=line.encode('utf-8')+b'\n'
+                size += len(raw)
+                if size > MAX_BODY:
+                    raise ValueError('Oversized upstream response')
                 end=terminal.feed(raw)
                 yield raw if end is None else raw[:end]
                 if end is not None:return
         try:
             value=Stream('chat',events,internal_names=()).read(lines())
             choices=value.get('choices') or []
-            if not choices or choices[0].get('finish_reason') not in ('stop','length','tool_calls','function_call'):
+            if not choices or choices[0].get('finish_reason') not in ('stop','length','tool_calls','function_call','content_filter'):
                 raise ValueError('Incomplete upstream generation')
             normalize_empty_tool_arguments(value, response)
             return json.dumps(value,ensure_ascii=False,separators=(',',':')).encode()

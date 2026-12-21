@@ -377,6 +377,18 @@ class RelayTests(unittest.TestCase):
         type(self).upstream_error=(200,b': keepalive\n\n')
         self.assertEqual(self.send(b'{"model":"model","stream":true}')[0],502)
 
+    def test_finished_chat_uses_final_usage_even_when_the_provider_omits_done(self):
+        type(self).upstream_error = (200,
+            b'data: {"choices":[{"delta":{"content":"OK"}}]}\n\n'
+            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+            b'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\n')
+        status, data = self.send(b'{"model":"model","stream":true,"stream_options":{"include_usage":true}}')
+        self.assertEqual(status, 200)
+        self.assertIn(b'"prompt_tokens":3', data)
+        self.assertEqual(data.count(b'data: [DONE]'), 1)
+        self.assertNotIn(b'"error"', data)
+        self.assertEqual(self.relay.pool.snapshot()['inflight'], 0)
+
     def test_policy_error_is_not_retried(self):
         type(self).upstream_error=(403,b'{"error":{"message":"Safety policy rejected request"}}')
         self.assertEqual(self.send(b'{"model":"model"}')[0],403)

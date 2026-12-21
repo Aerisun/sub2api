@@ -18,6 +18,7 @@ services:
     command: [python, -m, qiniu_pool.server]
     volumes:
       - ../qiniu_pool:/app/qiniu_pool:ro
+      - ../image_hub/sse_terminal.py:/app/image_hub/sse_terminal.py:ro
       - ../deployment/private/recovery/qiniu-pool.json:/app/deployment/private/config/qiniu-pool.json:ro
       - ../deployment/private/recovery/state/qiniu:/app/data
       - ../secrets/qiniu:/app/secrets/qiniu:ro

@@ -16,7 +16,6 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 import secrets
 import signal
 import socket
@@ -33,7 +32,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "deployment/private/config/qiniu-pool.json"
 MAX_BODY = 32 * 1024 * 1024
 MESSAGES_PATH = "/v1/messages"
-MESSAGE_STOP = re.compile(rb'(?m)^(?:event:[ \t]*message_stop|data:[ \t]*\{[ \t]*"type"[ \t]*:[ \t]*"message_stop"[ \t]*\})[ \t]*\r?$')
 
 
 class Unavailable(Exception):
@@ -515,6 +513,12 @@ class Handler(BaseHTTPRequestHandler):
             lease_model = model
             success = started = False
             upstream_started = time.monotonic()
+            attempt_deadline = pre_deadline
+            if native.get('stream') and policy['first_event_seconds']:
+                # Count only this attempt's budget, including an internally
+                # streamed JSON response. Comments and role frames are no output.
+                attempt_deadline = min(pre_deadline or float('inf'),
+                                       upstream_started + policy['first_event_seconds'])
             try:
                 headers = {"Authorization": "Bearer " + lease.member.secret,
                            "Content-Type": "application/json", "Accept-Encoding": "identity"}
@@ -544,7 +548,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply(response.status_code, {"error": {
                             "message": error, "type": "upstream_error"}}, wait or (60 if response.status_code == 429 else None))
                     if not body.get("stream"):
-                        data = self.server.read_nonstream(response, pre_deadline, deadline)
+                        data = self.server.read_nonstream(response, attempt_deadline, deadline)
                         if not data or len(data) > MAX_BODY:
                             raise ValueError("Empty or oversized upstream response")
                         value = json.loads(data)
@@ -572,9 +576,7 @@ class Handler(BaseHTTPRequestHandler):
                     first = b""
                     valid_event = False
                     for chunk in iterator:
-                        if pre_deadline and time.monotonic() >= pre_deadline:
-                            raise ValueError("Upstream exceeded first-output deadline")
-                        if policy['first_event_seconds'] and time.monotonic()-upstream_started > policy['first_event_seconds']:
+                        if attempt_deadline and time.monotonic() >= attempt_deadline:
                             raise ValueError("Upstream exceeded first-output deadline")
                         first += chunk
                         if len(first) > 131072:
@@ -608,18 +610,17 @@ class Handler(BaseHTTPRequestHandler):
                     if not valid_event:
                         raise ValueError("Upstream returned no model events")
                     pool.remember_route(logical, logical_affinity, model)
-                    terminal = None if anthropic else self.server.stream_terminal(body)
+                    terminal = self.server.stream_terminal(body, anthropic=anthropic)
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.send_header("Cache-Control", "no-cache")
                     self.send_header("X-Accel-Buffering", "no")
                     self.send_header("X-Sub2api-Upstream-Model", native["model"])
                     self.send_header("Transfer-Encoding", "chunked")
-                    if terminal is not None:
-                        # Provider cleanup must not delay a completed caller or
-                        # the next request reusing this local connection.
-                        self.send_header('Connection','close')
-                        self.close_connection=True
+                    # A provider may hold the connection open after completion.
+                    # Its cleanup must not delay a subsequent local request.
+                    self.send_header('Connection','close')
+                    self.close_connection=True
                     for name in ("X-Request-ID", "Request-ID"):
                         if response.headers.get(name):
                             self.send_header(name, response.headers[name])
@@ -628,27 +629,23 @@ class Handler(BaseHTTPRequestHandler):
                     def emit(chunk):
                         self.wfile.write(f"{len(chunk):x}\r\n".encode()+chunk+b"\r\n")
                         self.wfile.flush()
-                    end=terminal.feed(first) if terminal is not None else None
+                    end=terminal.feed(first)
                     if end is not None:first=first[:end]
                     emit(first)
-                    tail = first[-64:]
-                    stream_completed = MESSAGE_STOP.search if anthropic else lambda data: b"data: [DONE]" in data
-                    completed = end is not None if terminal is not None else bool(stream_completed(first))
-                    for chunk in (() if completed and terminal is not None else iterator):
+                    for chunk in (() if terminal.finished else iterator):
                         if deadline and time.monotonic() >= deadline:
                             raise TimeoutError("Upstream response deadline exceeded")
                         if chunk:
-                            end=terminal.feed(chunk) if terminal is not None else None
-                            completed |= end is not None if terminal is not None else bool(stream_completed(tail+chunk))
-                            tail = (tail+chunk)[-64:]
+                            end=terminal.feed(chunk)
                             emit(chunk if end is None else chunk[:end])
                             if end is not None:break
+                    completed=terminal.finished
                     if not completed:
                         if anthropic:
                             emit(b'event: error\ndata: {"type":"error","error":{"type":"api_error","message":"Upstream stream ended before completion"}}\n\n')
                         else:
                             emit(b'data: {"error":{"type":"upstream_error","message":"Upstream stream ended before completion"}}\n\n')
-                    elif terminal is not None and not terminal.explicit_done:
+                    elif not terminal.explicit_done:
                         # Original finish and usage frames have been forwarded.
                         # Complete the transport envelope without inventing
                         # model content or waiting for a late provider sentinel.
@@ -657,7 +654,7 @@ class Handler(BaseHTTPRequestHandler):
                     pool.release(lease,lease_model,success)
                     self.wfile.write(b"0\r\n\r\n")
                     self.wfile.flush()
-                    if terminal is not None and completed:
+                    if completed:
                         self.server.drain_completed(response,iterator,deadline)
                     return
             except (BrokenPipeError, ConnectionResetError):
@@ -727,8 +724,12 @@ class Server(ThreadingHTTPServer):
         return {'pre_output_timeout':self.pre_output_timeout,
                 'response_timeout':self.response_timeout,'first_event_seconds':self.first_event_seconds}
 
-    def stream_terminal(self, body):
-        return None
+    def stream_terminal(self, body, *, anthropic=False):
+        from image_hub.sse_terminal import SSETerminal
+        options = body.get('stream_options')
+        complete_on_usage = (isinstance(options,dict) and options.get('include_usage') is True
+                             and body.get('n',1)==1)
+        return SSETerminal(complete_on_usage=complete_on_usage, anthropic=anthropic)
 
     def first_event_ready(self,event,body):
         return any(any((choice.get('delta') or {}).get(field) for field in

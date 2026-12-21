@@ -3,11 +3,12 @@ import json
 
 
 class SSETerminal:
-    def __init__(self,complete_on_usage=False):
+    def __init__(self,complete_on_usage=False,*,anthropic=False):
         self.pending=b''
         self.data=[]
         self.data_bytes=0
         self.complete_on_usage=complete_on_usage
+        self.anthropic=anthropic
         self.finish_seen=False
         self.usage_seen=False
         self.failed=False
@@ -16,6 +17,13 @@ class SSETerminal:
 
     def _complete(self):
         payload=b'\n'.join(self.data)
+        if self.anthropic:
+            try:value=json.loads(payload)
+            except (ValueError,UnicodeError):return False
+            if not isinstance(value,dict):return False
+            self.failed|=value.get('type')=='error'
+            self.explicit_done=not self.failed and value.get('type')=='message_stop'
+            return self.explicit_done
         if payload==b'[DONE]':
             self.explicit_done=True
             return True
@@ -26,11 +34,12 @@ class SSETerminal:
         self.failed|=bool(value.get('error'))
         choices=value.get('choices')
         for choice in choices if isinstance(choices,list) else ():
-            if isinstance(choice,dict) and choice.get('index',0)==0 and choice.get('finish_reason') in ('stop','length'):
+            if (isinstance(choice,dict) and choice.get('index',0)==0 and
+                    choice.get('finish_reason') in ('stop','length','tool_calls','function_call','content_filter')):
                 self.finish_seen=True
         usage=value.get('usage')
         # Some compatible providers report cumulative usage during decoding.
-        # Only usage at/after finish can close an image with its final counts.
+        # Require usage at or after finish before ending the transport.
         if self.finish_seen and isinstance(usage,dict):
             self.usage_seen|=any(type(usage.get(k)) in (int,float) and usage[k]>0
                                  for k in ('total_tokens','prompt_tokens','completion_tokens'))

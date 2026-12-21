@@ -54,3 +54,12 @@ class SuperVLTemplateTests(unittest.TestCase):
         response = SimpleNamespace(request=SimpleNamespace(content=json.dumps(native).encode()))
         normalize_empty_tool_arguments(value, response)
         self.assertEqual([f['arguments'] for f in functions], ['{}', wrapped])
+
+    def test_single_choice_json_uses_native_stream_without_losing_explicit_formats(self):
+        server = object.__new__(NvidiaServer)
+        for model in ('poolside/laguna-xs-2.1', 'nvidia/nemotron-3.5-lightning-30b-a3b'):
+            with self.subTest(model=model):
+                self.assertEqual(server.prepare_request({'model': model})['stream_options'], {'include_usage': True})
+                for controls in ({'n': 2}, {'logprobs': True}, {'function_call': 'auto'}):
+                    native = server.prepare_request({'model': model, 'stream': False, **controls})
+                    self.assertFalse(native['stream'])

@@ -315,6 +315,8 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	pendingLines := make([]string, 0, 8)
 	refusalDetector := newOpenAIChatSilentRefusalDetector(requestBodyLen)
 	var terminal openAIRawStreamTerminalState
+	var frameDataLines int
+	var frameDone bool
 	recognition := c.GetInt("standard_tool.image_recognition_count") > 0
 	var recognitionFinished, recognitionUsage, recognitionFailed bool
 
@@ -355,6 +357,8 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		refusalDetector.ObserveSSELine(line)
 		if payload, ok := extractOpenAISSEDataLine(line); ok {
 			trimmedPayload := strings.TrimSpace(payload)
+			frameDataLines++
+			frameDone = frameDataLines == 1 && trimmedPayload == "[DONE]"
 			terminal.ObserveDataLine(trimmedPayload)
 			if recognition {
 				recognitionFinished, recognitionUsage, recognitionFailed = observeRecognitionCompletion(
@@ -387,6 +391,10 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 			if !clientDisconnected && clientOutputStarted {
 				c.Writer.Flush()
 			}
+			if frameDone {
+				break
+			}
+			frameDataLines = 0
 			continue
 		}
 		if !clientDisconnected && clientOutputStarted {
