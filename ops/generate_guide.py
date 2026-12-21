@@ -160,6 +160,24 @@ def guide_models(group):
     return ordered(models, group['model_allowlist'].get('model_details'))
 
 
+def render_retrieval_examples(content, models, details):
+    defaults = {capability: next((model for model in models if kind(model, details) == capability),
+                                 f'YOUR_{capability.upper()}_MODEL_ID')
+                for capability in ('embedding', 'rerank')}
+
+    def render(match):
+        opening, capability, variant, body = match.groups()
+        if variant == '-python':
+            body = re.sub(r'(post\("(embeddings|rerank)",\s*\{\s*"model":\s*)"[^"]*"',
+                          lambda field: f'{field[1]}"{escape(defaults[field[2].removesuffix("s")])}"', body)
+        else:
+            body = re.sub(r'''((?:"model":|\bmodel =)\s*)(["'])[^"']*\2''',
+                          lambda field: field[1] + field[2] + escape(defaults[capability]) + field[2], body, count=1)
+        return opening + body + '</code>'
+
+    return re.sub(r'(<code id="(embedding|rerank)(-windows|-python)?-code">)(.*?)</code>', render, content, flags=re.S)
+
+
 def generate(group, *, guide_path=GUIDE, catalog_path=None):
     models = guide_models(group)
     details = group['model_allowlist'].get('model_details', {})
@@ -174,7 +192,7 @@ def generate(group, *, guide_path=GUIDE, catalog_path=None):
                             lambda match: match[1] + str(len(models)) + ' 个模型' + match[2], content)
     if count != 1:
         raise RuntimeError('Guide model count missing or duplicated')
-    guide_path.write_text(content)
+    guide_path.write_text(render_retrieval_examples(content, models, details))
     catalog_path = catalog_path or ROOT / 'frontend/src/config/aerisunModels.json'
     catalog_path.parent.mkdir(parents=True, exist_ok=True)
     catalog = chat_model_catalog(models, details)

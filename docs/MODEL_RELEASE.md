@@ -30,6 +30,7 @@
 `monitor_from` 可选，用来把被替换模型的探测改到新 ID。只下架时填写 `retire` 即可，旧用量和监控历史可以继续查询。
 
 - 沿用公开 ID 更换渠道时，在 `publish` 中填写 `replace: true`。已有定价和密钥权限随公开 ID 保留，旧账号映射会移除。
+- 更名时，在 `publish` 中填新 `id` 和 `rename_from`。发布会迁移各分组的定价、密钥模型权限和原有探测配置，并下架旧 ID。
 - `endpoint` 默认 `any`。向量与重排应分别填 `embeddings` 和 `rerank`，对应的能力会同步到模型广场、指南和聊天选择器。`catalog` 可以指定 `display_name` 和向量默认 `dimensions`。
 - 聊天、向量和重排默认使用 `deployment/site.json` 的监控来源。`monitor` 可覆盖 `source_id`、`interval_seconds` 和 `body_override`。向量与重排每小时做一次短输入探测，向量可以在 `body_override` 中指定较小的维度。图片与实时语音由对应渠道探测配置控制。
 

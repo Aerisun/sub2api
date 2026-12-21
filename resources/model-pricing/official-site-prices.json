@@ -410,14 +410,14 @@
         }
       ]
     },
-    "nemotron-3.5-embed-8b": {
+    "qwen3.7-text-embedding": {
       "source": "https://platform.qianwenai.com/docs/api-reference/text-embedding/openai-embedding",
       "status": "site_standard",
-      "note": "千问 qwen3.7-text-embedding 沿用现有公开 ID。本站输入 $0.04/M，输出免费。",
+      "note": "千问 qwen3.7-text-embedding 文本向量。本站输入 $0.04/M，输出免费。",
       "pricing": {
         "platform": "openai",
         "models": [
-          "nemotron-3.5-embed-8b"
+          "qwen3.7-text-embedding"
         ],
         "billing_mode": "token",
         "input_price": 4e-08,
@@ -432,14 +432,14 @@
         }
       }
     },
-    "nemotron-3.5-rerank-8b": {
+    "qwen3.7-text-rerank": {
       "source": "https://platform.qianwenai.com/docs/api-reference/rerank/openai-rerank",
       "status": "site_standard",
-      "note": "千问 qwen3.7-text-rerank 沿用现有公开 ID。本站输入 $0.06/M，输出免费。",
+      "note": "千问 qwen3.7-text-rerank 文本重排。本站输入 $0.06/M，输出免费。",
       "pricing": {
         "platform": "openai",
         "models": [
-          "nemotron-3.5-rerank-8b"
+          "qwen3.7-text-rerank"
         ],
         "billing_mode": "token",
         "input_price": 6e-08,

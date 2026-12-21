@@ -7,8 +7,8 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 API = 'http://127.0.0.1:8080'
-EMBEDDING_MODELS = frozenset({'nemotron-3.5-embed-8b'})
-RERANK_MODELS = frozenset({'nemotron-3.5-rerank-8b'})
+EMBEDDING_MODELS = frozenset({'qwen3.7-text-embedding'})
+RERANK_MODELS = frozenset({'qwen3.7-text-rerank'})
 IMAGE_MODELS = frozenset({'gpt-image-2', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'})
 
 

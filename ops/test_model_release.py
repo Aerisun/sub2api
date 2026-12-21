@@ -1,7 +1,8 @@
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from ops import model_release
+from ops import generate_guide, model_release
 
 
 class ModelReleaseTests(unittest.TestCase):
@@ -76,3 +77,42 @@ class ModelReleaseTests(unittest.TestCase):
         self.assertEqual(probe['body_override'], {'dimensions': 256})
         self.assertEqual(probe['interval_seconds'], 3600)
         self.assertIn('FROM channel_monitors WHERE id=67', '\n'.join(model_release.migration(original, after, routes, memberships)))
+
+    def test_rename_transfers_prices_scoped_keys_and_existing_probe(self):
+        old, new = 'old-rank', 'qwen3.7-text-rerank'
+        price = {'models': [old], 'input_price': 6e-8, 'output_price': 0, 'platform': 'composite'}
+        monitor = {'id': 4, 'primary_model': old, 'extra_models': [], 'enabled': True,
+                   'api_mode': 'rerank', 'interval_seconds': 3600, 'body_override': None, 'last_checked_at': None}
+        before = {
+            'groups': [{'id': 103, 'platform': 'composite', 'model_allowlist': {'enabled': True, 'models': [old]},
+                        'model_pricing': [price]}],
+            'accounts': [{'id': 111, 'platform': 'openai', 'status': 'active', 'schedulable': True,
+                          'model_mapping': {old: new}, 'extra': {}}],
+            'channel_monitors': [monitor], 'composite_model_routes': [],
+            'api_keys': [{'id': 123, 'group_id': 103, 'allowed_models': ['OLD-RANK'], 'status': 'active'}],
+        }
+        spec = {'publish': [{'id': new, 'rename_from': old, 'account_id': 111, 'upstream_model': new,
+                             'endpoint': 'rerank'}]}
+        with (
+            patch.object(model_release, 'snapshot', return_value=before),
+            patch.object(model_release, 'sql', return_value='1'),
+        ):
+            _, after, routes, _ = model_release.configuration(spec, {'model_monitor_sources': {'openai': 67}})
+        self.assertEqual(after['groups'][0]['model_pricing'], [{**price, 'models': [new]}])
+        self.assertEqual(after['groups'][0]['model_allowlist']['models'], [new])
+        self.assertEqual(after['accounts'][0]['model_mapping'], {new: new})
+        self.assertEqual(after['channel_monitors'], [{**monitor, 'primary_model': new}])
+        self.assertEqual(after['new_monitors'], [])
+        self.assertEqual(after['api_keys'][0]['allowed_models'], [new])
+        self.assertEqual(after['api_keys'][0]['status'], 'active')
+        self.assertEqual(routes, [(103, new, 'openai', 'rerank')])
+
+    def test_guide_examples_use_current_retrieval_ids(self):
+        content = Path(generate_guide.GUIDE).read_text()
+        models = ['test-embedding', 'test-rerank']
+        details = {models[0]: {'kind': 'embedding'}, models[1]: {'kind': 'rerank'}}
+        examples = generate_guide.render_retrieval_examples(content, models, details)
+        self.assertEqual(examples.count('"model": "test-embedding"'), 2)
+        self.assertEqual(examples.count('"model": "test-rerank"'), 2)
+        self.assertIn("model = 'test-embedding'", examples)
+        self.assertIn("model = 'test-rerank'", examples)
