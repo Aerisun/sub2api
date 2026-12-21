@@ -9,6 +9,7 @@
     let keys = [];
     let groups = [];
     let publicModels;
+    let publicModelDetails = {};
     let catalogRequest;
     let selectedKeyId = '';
     let keyState = 'loading';
@@ -105,7 +106,7 @@
     function renderCode(builder) {
       const { section, templates } = builder;
       if (section.id === 'vision') { renderToolCode(builder); return; }
-      const model = section.id === 'embedding' ? fields.embeddingModel.value
+      const model = section.id === 'embedding' ? fields.embeddingModel.value || 'YOUR_EMBEDDING_MODEL_ID'
         : (fields.model.value === 'custom' ? fields.customModel.value.trim() : fields.model.value) || 'YOUR_MODEL_ID';
       const content = fields.content?.value ?? '';
       const imagePath = fields.image?.value.trim() || 'image.png';
@@ -131,10 +132,13 @@
           }
         } else if (section.id === 'embedding') {
           if (code.id.startsWith('rerank-')) {
+            const rerank = fields.rerankModel.value || 'YOUR_RERANK_MODEL_ID';
             if (windows) {
-              result = result.replace(/query = '[^']*'/, () => 'query = ' + quote(content));
+              result = result.replace(/model = '[^']*'/, () => 'model = ' + quote(rerank))
+                .replace(/query = '[^']*'/, () => 'query = ' + quote(content));
             } else {
               const body = JSON.parse(template.match(/-d '([\s\S]*)'$/)[1]);
+              body.model = rerank;
               body.query = content;
               result = result.replace(/-d '[\s\S]*'$/, () => '-d ' + quote(JSON.stringify(body, null, 2)));
             }
@@ -146,6 +150,8 @@
               .replace(/input = @\([^\n]*\)/, () => 'input = @(' + texts.map(quote).join(', ') + ')');
           } else if (code.id === 'embedding-python-code') {
             result = result.replace(/"model": "[^"]+"/, () => '"model": ' + jsonString(model))
+              .replace(/(ranking = post\("rerank", \{\s*"model": )"[^"]+"/,
+                (_, prefix) => prefix + jsonString(fields.rerankModel.value || 'YOUR_RERANK_MODEL_ID'))
               .replace(/"input": \[[^\n]*\]/, () => '"input": [' + texts.map(jsonString).join(', ') + ']')
               .replace(/"query": "[^"\n]*"/, () => '"query": ' + jsonString(content));
           } else {
@@ -219,6 +225,8 @@
           const models = payload.data.groups.find(group => group.id === 9)?.models ?? [];
           publicModels = [...new Set(models.flatMap(item => [item.name,
             ...(item.tool_models ?? []).map(option => option.name)]))];
+          publicModelDetails = Object.fromEntries(models.filter(item => item.kind)
+            .map(item => [item.name.toLowerCase(), item]));
         }
         if (updateCatalog()) renderAll();
       } catch {
@@ -285,7 +293,6 @@
     const catalog = [...document.querySelectorAll('[data-model-id]')];
     const published = new Set(catalog.map(button => button.dataset.modelId.toLowerCase()));
     const toolIds = new Set(['image_generation', 'image_recognition', 'web_search']);
-    const modelsByKind = kind => catalog.filter(button => button.dataset.modelKind === kind).map(button => button.dataset.modelId);
     const search = document.getElementById('models-search');
     function filterCatalog() {
       const term = search.value.trim().toLowerCase();
@@ -296,7 +303,8 @@
         for (const button of group.querySelectorAll('[data-model-id]')) {
           const { modelId, modelKind, excluded } = button.dataset;
           const keywords = family === 'openai' ? 'openai codex' : family;
-          button.hidden = excluded === 'true' || !(keywords + ' ' + modelKind + ' ' + modelId.toLowerCase()).includes(term);
+          button.hidden = excluded === 'true' || !(keywords + ' ' + modelKind + ' ' + modelId.toLowerCase() +
+            ' ' + button.textContent.toLowerCase()).includes(term);
           if (!button.hidden) visible++;
         }
         group.hidden = !visible;
@@ -313,8 +321,8 @@
       return pattern.endsWith('*') ? id.startsWith(pattern.slice(0, -1)) : id === pattern;
     });
     let catalogSignature;
-    function addNewModels(ids) {
-      // New chat IDs can appear between releases. Only exact model IDs belong in examples.
+    function addNewModels(ids, details) {
+      // Only exact, published model IDs belong in examples.
       const added = new Set();
       const extras = document.createElement('div');
       extras.className = 'docs-model-group';
@@ -327,9 +335,9 @@
         button.type = 'button';
         button.className = 'docs-model-id docs-copy btn btn-secondary';
         button.dataset.modelId = button.dataset.copy = button.textContent = id;
-        button.dataset.modelKind = name.startsWith('gpt-realtime-') ? 'realtime'
+        button.dataset.modelKind = details[name]?.kind || (name.startsWith('gpt-realtime-') ? 'realtime'
           : name.startsWith('gpt-image-') ? 'image' : name.includes('-rerank-') ? 'rerank'
-          : /embedding|-embed-/.test(name) ? 'embedding' : 'chat';
+          : /embedding|-embed-/.test(name) ? 'embedding' : 'chat');
         button.setAttribute('aria-label', '复制 ' + id);
         extras.lastElementChild.append(button);
         added.add(name);
@@ -340,27 +348,48 @@
       }
     }
 
+    function updateCapabilityOptions() {
+      for (const [field, kind] of [['embeddingModel', 'embedding'], ['rerankModel', 'rerank'], ['imageModel', 'image']]) {
+        const select = fields[field];
+        if (!select) continue;
+        const previous = select.value;
+        select.replaceChildren();
+        for (const button of document.querySelectorAll('[data-model-id][data-model-kind="' + kind + '"]')) {
+          if (button.dataset.excluded !== 'true') {
+            select.append(new Option(button.textContent, button.dataset.modelId));
+          }
+        }
+        if (!select.options.length) select.append(new Option('当前密钥无可用模型', ''));
+        select.disabled = !select.options[0].value;
+        if ([...select.options].some(option => option.value === previous)) select.value = previous;
+      }
+    }
+
     function updateCatalog() {
       const selected = keys.find(item => String(item.id) === selectedKeyId && usableKey(item));
       const access = selected ? groups.filter(group => group.id === selected.group_id) : groups;
       const restricted = access.length > 0 && access.every(group => group.model_allowlist?.enabled);
       const permitted = restricted ? access.flatMap(group => group.model_allowlist.models) : publicModels;
       const allowed = selected?.allowed_models;
+      const details = Object.assign({}, publicModelDetails, ...access.map(group => group.model_allowlist?.model_details || {}));
       const scope = document.getElementById('models-scope');
       scope.textContent = restricted || allowed?.length
         ? (selected ? '当前密钥的模型目录。' : '当前账号的模型目录。')
         : '公开模型目录，实际可用范围以密钥权限为准。';
-      const signature = JSON.stringify([permitted, allowed]);
+      const signature = JSON.stringify([permitted, allowed, details]);
       if (signature === catalogSignature) return false;
       catalogSignature = signature;
       document.querySelector('.docs-model-group[data-additional]')?.remove();
-      if (permitted) addNewModels(permitted);
+      if (permitted) addNewModels(permitted, details);
       const previous = fields.model.value;
       fields.model.replaceChildren();
       for (const group of document.querySelectorAll('.docs-model-group')) {
         const options = document.createElement('optgroup');
         options.label = group.querySelector('h3').textContent;
         for (const button of group.querySelectorAll('[data-model-id]')) {
+          const detail = details[button.dataset.modelId.toLowerCase()];
+          if (detail?.kind) button.dataset.modelKind = detail.kind;
+          button.textContent = detail?.display_name || button.dataset.modelLabel || button.dataset.modelId;
           const { modelId, modelKind } = button.dataset;
           const included = !permitted || matchesModel(modelId, permitted);
           const keyAllows = !allowed?.length || matchesModel(modelId, allowed)
@@ -374,6 +403,7 @@
       const preferred = previous || 'gpt-6-sol';
       if ([...fields.model.options].some(option => option.value === preferred)) fields.model.value = preferred;
       fields.customModel.hidden = fields.model.value !== 'custom';
+      updateCapabilityOptions();
       filterCatalog();
       return true;
     }
@@ -423,9 +453,9 @@
     fields.effort.value = fields.model.value.startsWith('gpt-') && !fields.model.value.startsWith('gpt-6.2-') ? 'medium' : 'low';
     effortField.hidden = !hasEffort(fields.model.value);
     const embeddingField = field('embeddingModel', '向量模型', 'select');
-    for (const model of modelsByKind('embedding')) fields.embeddingModel.append(new Option(model, model));
-    if (!fields.embeddingModel.options.length) fields.embeddingModel.append(new Option('nemotron-3.5-embed-8b', 'nemotron-3.5-embed-8b'));
     embeddingField.hidden = true;
+    const rerankField = field('rerankModel', '重排模型', 'select');
+    rerankField.hidden = true;
     const toolField = field('tool', '工具', 'select');
     for (const [value,label] of [['image_generation','生图'],['image_recognition','识图'],['web_search','联网搜索']]) fields.tool.append(new Option(label,value));
     if (realtimeModels.length) fields.tool.append(new Option('实时语音', 'realtime'));
@@ -456,9 +486,11 @@
     fields.image.value = 'image.png';
     imageField.hidden = true;
     const imageModelField = field('imageModel', '图片模型', 'select');
-    for (const model of modelsByKind('image')) fields.imageModel.append(new Option(model,model));
-    fields.imageModel.value = 'gpt-image-2.5-flare';
     imageModelField.hidden = true;
+    updateCapabilityOptions();
+    if ([...fields.imageModel.options].some(option => option.value === 'gpt-image-2.5-flare')) {
+      fields.imageModel.value = 'gpt-image-2.5-flare';
+    }
     const imageSizeField = field('imageSize', '图片规格', 'select');
     for (const value of ['1K','2K','4K']) fields.imageSize.append(new Option(value,value));
     const imagePromptField = field('imagePrompt', '图片提示词', 'textarea');
@@ -561,6 +593,7 @@
       toggleSettings.textContent = clientSetup ? '选择密钥' : '配置模型与密钥' + (currentModel ? ' · ' + currentModel : '');
       effortField.hidden = clientSetup || ['rerank', 'embedding', 'vision'].includes(active.id) || !hasEffort(currentModel);
       embeddingField.hidden = active.id !== 'embedding';
+      rerankField.hidden = active.id !== 'embedding';
       imageField.hidden = true;
       contentField.querySelector('label').textContent = active.id === 'embedding' ? '文本（每行一条）' : '内容';
     }

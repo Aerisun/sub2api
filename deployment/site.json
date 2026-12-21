@@ -28,6 +28,10 @@
   "model_publication_exclusions": {
     "103": ["claude-"]
   },
+  "model_monitor_sources": {
+    "openai": 67,
+    "anthropic": 77
+  },
   "configuration": {
     "proxy-qualifier": "deployment/private/config/proxy-qualifier.json",
     "codex-watchdog": "deployment/private/config/codex-watchdog.json",

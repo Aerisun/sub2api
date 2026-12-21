@@ -554,6 +554,8 @@ export default {
     latencyEmpty: '-',
     availabilityPrefix: 'Availability',
     dialogLatency: 'Dialog Latency',
+    embeddingLatency: 'Embedding Latency',
+    rerankLatency: 'Rerank Latency',
     endpointPing: 'Endpoint PING',
     history60pts: 'HISTORY ({n} PTS)',
     nextUpdateIn: 'NEXT UPDATE IN {n}s',

@@ -19,9 +19,9 @@
     <h3
       class="mt-4 min-h-[3rem] break-words font-mono text-base font-semibold leading-6 text-gray-900 dark:text-white"
     >
-      {{ toolKey ? t('modelPlaza.cards.' + toolKey) : model.name }}
+      {{ toolKey ? t('modelPlaza.cards.' + toolKey) : model.display_name || model.name }}
     </h3>
-    <p v-if="toolKey" class="-mt-2 mb-2 break-all font-mono text-xs text-gray-500 dark:text-dark-300">{{ model.name }}</p>
+    <p v-if="toolKey || (model.display_name && model.display_name !== model.name)" class="-mt-2 mb-2 break-all font-mono text-xs text-gray-500 dark:text-dark-300">{{ model.name }}</p>
     <p v-if="model.endpoint" class="mb-2 break-all text-xs text-gray-500 dark:text-dark-300">POST {{ model.endpoint }}</p>
     <p v-if="['claude-sonnet-4-6', 'claude-opus-4-6-thinking', 'gemini-3.8-flash'].includes(model.name)" class="mb-2 text-xs text-gray-500 dark:text-dark-300">流式 · 思考强度 · 工具调用 · 原生识图</p>
     <div v-if="model.tool_models?.length" class="mb-3 space-y-1" :aria-label="t('modelPlaza.cards.imageModels')">
@@ -180,7 +180,10 @@ import { formatScaled, resolveIntervalPrices } from '@/utils/pricing'
 
 const props = defineProps<{ model: PlazaModel; group: ModelPlazaGroup }>()
 const { t } = useI18n()
-const brand = computed(() => isOtherModel(props.model) ? {...modelBrand(props.model.name),label:t('modelPlaza.cards.otherModels')} : modelBrand(props.model.name))
+const brand = computed(() => {
+  const provider = modelBrand(props.model.upstream_model || props.model.name)
+  return isOtherModel(props.model) ? {...provider, label: t('modelPlaza.cards.otherModels')} : provider
+})
 const toolKey = computed(() => toolLabelKey(props.model.tool_name || props.model.name))
 const toolIcon = computed(() => props.model.name === 'web_search' ? 'globe' : props.model.name === 'image_recognition' ? 'eye' : 'sparkles')
 const selectedImageModel = ref('')

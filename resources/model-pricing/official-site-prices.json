@@ -411,9 +411,9 @@
       ]
     },
     "nemotron-3.5-embed-8b": {
-      "source": "https://build.nvidia.com/nvidia/nemotron-3_5-embed-8b",
+      "source": "https://platform.qianwenai.com/docs/api-reference/text-embedding/openai-embedding",
       "status": "site_standard",
-      "note": "NVIDIA 向量编码 8B。本站输入 $0.04/M，输出免费。",
+      "note": "千问 qwen3.7-text-embedding 沿用现有公开 ID。本站输入 $0.04/M，输出免费。",
       "pricing": {
         "platform": "openai",
         "models": [
@@ -433,9 +433,9 @@
       }
     },
     "nemotron-3.5-rerank-8b": {
-      "source": "https://build.nvidia.com/nvidia/nemotron-3_5-rerank-8b",
+      "source": "https://platform.qianwenai.com/docs/api-reference/rerank/openai-rerank",
       "status": "site_standard",
-      "note": "NVIDIA 重排 8B。本站输入 $0.06/M，输出免费。",
+      "note": "千问 qwen3.7-text-rerank 沿用现有公开 ID。本站输入 $0.06/M，输出免费。",
       "pricing": {
         "platform": "openai",
         "models": [

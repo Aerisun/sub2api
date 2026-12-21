@@ -559,6 +559,8 @@ export default {
     latencyEmpty: '-',
     availabilityPrefix: '可用性',
     dialogLatency: '对话延迟',
+    embeddingLatency: '向量延迟',
+    rerankLatency: '重排延迟',
     endpointPing: '端点 PING',
     history60pts: '近 {n} 次记录',
     nextUpdateIn: '{n}s 后刷新',

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
+	"github.com/dgraph-io/ristretto"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
@@ -63,8 +64,16 @@ func (s *OpenAIGatewayService) ForwardVectorRequest(ctx context.Context, c *gin.
 	}
 	targetURL := buildOpenAIEndpointURL(validatedURL, endpoint)
 	upstreamBody := body
+	qwen, err := prepareQwenVectorRequest(validatedURL, upstreamModel, body, capability)
+	if err != nil {
+		writeOpenAIEmbeddingsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
+	}
 	nvidiaModel := nvidiaVectorModel(validatedURL, upstreamModel, capability)
-	if nvidiaModel != "" {
+	if qwen != nil {
+		targetURL, upstreamBody = qwen.target, qwen.body
+		SetActualOpenAIUpstreamEndpoint(c, qwen.path)
+	} else if nvidiaModel != "" {
 		upstreamBody, err = prepareNVIDIAVectorBody(body, nvidiaModel)
 		if err != nil {
 			writeOpenAIEmbeddingsError(c, http.StatusBadRequest, "invalid_request_error", "Invalid NVIDIA retrieval request")
@@ -79,6 +88,28 @@ func (s *OpenAIGatewayService) ForwardVectorRequest(ctx context.Context, c *gin.
 		upstreamBody = ReplaceModelInBody(body, upstreamModel)
 	}
 	SetOpsUpstreamModel(c, upstreamModel)
+	var resultCache *ristretto.Cache
+	var resultKey string
+	if qwen != nil {
+		if qwen.embedding {
+			c.Header("X-Sub2API-Embedding-Revision", upstreamModel)
+		}
+		if keyID := getAPIKeyIDFromContext(c); keyID > 0 {
+			resultCache = qwenVectorCache()
+			resultKey = qwen.cacheKey(keyID, account, originalModel)
+		}
+		if resultCache != nil {
+			if entry, ok := resultCache.Get(resultKey); ok {
+				raw := entry.([]byte)
+				c.Header("X-Sub2API-Result-Cache", "HIT")
+				c.Data(http.StatusOK, "application/json", raw)
+				return &OpenAIForwardResult{
+					Usage: extractOpenAIEmbeddingsUsage(raw), Model: originalModel,
+					BillingModel: billingModel, UpstreamModel: upstreamModel, Duration: time.Since(startTime),
+				}, nil
+			}
+		}
+	}
 	logger.L().Debug("openai vector request: forwarding",
 		zap.String("endpoint", endpoint),
 		zap.Int64("account_id", account.ID),
@@ -88,6 +119,11 @@ func (s *OpenAIGatewayService) ForwardVectorRequest(ctx context.Context, c *gin.
 	)
 
 	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
+	if qwen != nil {
+		var cancel context.CancelFunc
+		upstreamCtx, cancel = context.WithTimeout(WithHTTPUpstreamRedirectsDisabled(upstreamCtx), 15*time.Second)
+		defer cancel()
+	}
 	upstreamReq, err := http.NewRequestWithContext(upstreamCtx, http.MethodPost, targetURL, bytes.NewReader(upstreamBody))
 	releaseUpstreamCtx()
 	if err != nil {
@@ -185,7 +221,20 @@ func (s *OpenAIGatewayService) ForwardVectorRequest(ctx context.Context, c *gin.
 		return nil, fmt.Errorf("read upstream body: %w", err)
 	}
 
-	if nvidiaModel != "" {
+	if qwen != nil {
+		respBody, err = qwen.formatResponse(respBody, originalModel)
+		if err != nil {
+			writeOpenAIEmbeddingsError(c, http.StatusBadGateway, "upstream_error", "Invalid Qwen retrieval response")
+			return nil, err
+		}
+		resp.Header.Del("Content-Length")
+		if resultCache != nil && len(respBody) <= 2<<20 {
+			if resultCache.SetWithTTL(resultKey, respBody, int64(len(respBody)), 10*time.Minute) {
+				resultCache.Wait()
+			}
+			c.Header("X-Sub2API-Result-Cache", "MISS")
+		}
+	} else if nvidiaModel != "" {
 		respBody, err = formatNVIDIAVectorResponse(respBody, body, nvidiaModel, originalModel)
 		if err != nil {
 			writeOpenAIEmbeddingsError(c, http.StatusBadGateway, "upstream_error", "Invalid NVIDIA retrieval response")

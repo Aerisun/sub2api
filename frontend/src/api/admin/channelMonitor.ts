@@ -18,7 +18,7 @@ export type Provider =
   | 'opencode_go'
 export type MonitorStatus = 'operational' | 'degraded' | 'failed' | 'error'
 export type BodyOverrideMode = 'off' | 'merge' | 'replace'
-export type APIMode = 'chat_completions' | 'responses'
+export type APIMode = 'chat_completions' | 'responses' | 'embeddings' | 'rerank'
 /**
  * probe = LLM 探活（默认）；quota = 仅查关联账号用量（零 LLM 成本）；
  * quota_probe = 探活 + 配额快照挂主模型行。

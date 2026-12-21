@@ -65,9 +65,19 @@ func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model str
 
 	challenge := generateChallenge()
 	mode := bodyOverrideMode(opts)
+	apiMode := checkAPIMode(opts)
+	prompt := challenge.Prompt
+	if isRetrievalMonitorMode(apiMode) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		// Use a tiny fresh input so the probe exercises the upstream rather than
+		// a result saved earlier by this monitor's gateway key.
+		prompt = fmt.Sprintf("西湖 %x", time.Now().UnixNano()%0x1000000)
+	}
 
 	start := time.Now()
-	respText, rawBody, statusCode, err := callProvider(ctx, provider, endpoint, apiKey, model, challenge.Prompt, opts)
+	respText, rawBody, statusCode, err := callProvider(ctx, provider, endpoint, apiKey, model, prompt, opts)
 	latency := time.Since(start)
 	latencyMs := int(latency / time.Millisecond)
 	res.LatencyMs = &latencyMs
@@ -84,6 +94,15 @@ func runCheckForModel(ctx context.Context, provider, endpoint, apiKey, model str
 		bodySnippet := truncateForErrorBody(rawBody)
 		res.Message = truncateMessage(sanitizeErrorMessage(fmt.Sprintf("upstream HTTP %d: %s", statusCode, bodySnippet)))
 		return res
+	}
+
+	if isRetrievalMonitorMode(apiMode) {
+		if !validateRetrievalProbe(apiMode, []byte(rawBody), opts) {
+			res.Status = MonitorStatusFailed
+			res.Message = "retrieval probe returned an incomplete or invalid result"
+			return res
+		}
+		return finalizeOperationalOrDegraded(res, latency, latencyMs)
 	}
 
 	// Replace 模式：跳过 challenge 校验（用户 body 是静态的，challenge 没法嵌入）。
@@ -268,8 +287,15 @@ var providerOpenAIResponsesAdapter = providerAdapter{
 
 // providerAdapterFor 按 provider + api_mode 选择具体 adapter。
 func providerAdapterFor(provider, apiMode string) (providerAdapter, string, bool) {
-	if provider == MonitorProviderOpenAI && defaultAPIMode(apiMode) == MonitorAPIModeResponses {
-		return providerOpenAIResponsesAdapter, MonitorAPIModeResponses, true
+	if provider == MonitorProviderOpenAI {
+		switch defaultAPIMode(apiMode) {
+		case MonitorAPIModeResponses:
+			return providerOpenAIResponsesAdapter, MonitorAPIModeResponses, true
+		case MonitorAPIModeEmbeddings:
+			return providerOpenAIEmbeddingAdapter, MonitorAPIModeEmbeddings, true
+		case MonitorAPIModeRerank:
+			return providerOpenAIRerankAdapter, MonitorAPIModeRerank, true
+		}
 	}
 	adapter, ok := providerAdapters[provider]
 	return adapter, MonitorAPIModeChatCompletions, ok
@@ -455,6 +481,8 @@ func buildRequestBody(adapter providerAdapter, provider, apiMode, model, prompt 
 var bodyMergeKeyDenyList = map[string]map[string]bool{
 	MonitorProviderOpenAI + ":" + MonitorAPIModeChatCompletions: {"model": true, "messages": true, "stream": true},
 	MonitorProviderOpenAI + ":" + MonitorAPIModeResponses:       {"model": true, "instructions": true, "input": true, "stream": true},
+	MonitorProviderOpenAI + ":" + MonitorAPIModeEmbeddings:      {"model": true, "input": true, "encoding_format": true},
+	MonitorProviderOpenAI + ":" + MonitorAPIModeRerank:          {"model": true, "query": true, "documents": true, "top_n": true},
 	MonitorProviderGrok:      {"model": true, "messages": true, "stream": true},
 	MonitorProviderAnthropic: {"model": true, "messages": true},
 	MonitorProviderGemini:    {"contents": true},
@@ -496,6 +524,14 @@ func validateReplaceRequestBody(provider, apiMode string, body map[string]any) e
 		return nil
 	}
 	switch defaultAPIMode(apiMode) {
+	case MonitorAPIModeEmbeddings:
+		if !hasNonEmptyBodyValue(body["input"]) {
+			return fmt.Errorf("replace mode embeddings body: input is required")
+		}
+	case MonitorAPIModeRerank:
+		if strings.TrimSpace(stringFromAny(body["query"])) == "" || !hasNonEmptyBodyValue(body["documents"]) {
+			return fmt.Errorf("replace mode rerank body: query and documents are required")
+		}
 	case MonitorAPIModeResponses:
 		if strings.TrimSpace(stringFromAny(body["instructions"])) == "" || !hasNonEmptyBodyValue(body["input"]) {
 			return fmt.Errorf("replace mode responses body: instructions and input are required")

@@ -1006,6 +1006,9 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 		if err != nil {
 			return nil, err
 		}
+		if modelAllowlist.Details == nil {
+			modelAllowlist.Details = group.ModelAllowlist.Details
+		}
 		group.ModelAllowlist = modelAllowlist
 	}
 	if input.CodexModelsManifestConfig != nil {

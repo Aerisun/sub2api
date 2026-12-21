@@ -1,6 +1,6 @@
 # 模型发布
 
-在部署目录运行 `ops.model_release`。一次发布更新分组可用模型、价格、账号映射、路由和使用指南。模型广场、聊天和指南都读取线上分组配置。切回聊天或指南页面时会刷新模型列表。
+在部署目录运行 `ops.model_release`。一次发布更新分组可用模型、价格、账号映射、路由、使用指南和渠道监控。模型广场、聊天和指南读取同一份线上分组配置。切回聊天或指南页面时会刷新模型列表。
 
 把发布配置保存在 `deployment/private/recovery/`。`upstream_model` 填该账号当前可以调用的上游 ID。费率单位为美元每 token。
 
@@ -28,6 +28,10 @@
 ```
 
 `monitor_from` 可选，用来把被替换模型的探测改到新 ID。只下架时填写 `retire` 即可，旧用量和监控历史可以继续查询。
+
+- 沿用公开 ID 更换渠道时，在 `publish` 中填写 `replace: true`。已有定价和密钥权限随公开 ID 保留，旧账号映射会移除。
+- `endpoint` 默认 `any`。向量与重排应分别填 `embeddings` 和 `rerank`，对应的能力会同步到模型广场、指南和聊天选择器。`catalog` 可以指定 `display_name` 和向量默认 `dimensions`。
+- 聊天、向量和重排默认使用 `deployment/site.json` 的监控来源。`monitor` 可覆盖 `source_id`、`interval_seconds` 和 `body_override`。向量与重排每小时做一次短输入探测，向量可以在 `body_override` 中指定较小的维度。图片与实时语音由对应渠道探测配置控制。
 
 ```bash
 python3 -m ops.model_release deployment/private/recovery/release.json \

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 )
 
 // PlazaOfficialPricing 模型广场展示用的官方参考价（USD per token），与计费同源：
@@ -23,6 +25,7 @@ type PlazaOfficialPricing struct {
 // PlazaModel 模型广场中单个模型条目：按实收口径合成的展示定价 + 官方参考价。
 type PlazaModel struct {
 	Name            string
+	Detail          *domain.PublishedModelDetail
 	Platform        string
 	Pricing         *ChannelModelPricing
 	OfficialPricing *PlazaOfficialPricing
@@ -183,7 +186,11 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 				continue
 			}
 			idx[key] = len(pg.Models)
-			pg.Models = append(pg.Models, PlazaModel{Name: m.Name, Platform: m.Platform, Pricing: m.Pricing})
+			entry := PlazaModel{Name: m.Name, Platform: m.Platform, Pricing: m.Pricing}
+			if detail := group.ModelAllowlist.ModelDetail(m.Name); detail != (domain.PublishedModelDetail{}) {
+				entry.Detail = &detail
+			}
+			pg.Models = append(pg.Models, entry)
 		}
 	}
 	for i := range channels {

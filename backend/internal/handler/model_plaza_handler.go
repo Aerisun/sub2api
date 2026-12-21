@@ -65,6 +65,10 @@ type modelPlazaTimePricing struct {
 // modelPlazaModel 广场模型条目：实收口径展示定价（白名单形态）+ 官方参考价。
 type modelPlazaModel struct {
 	Name            string                     `json:"name"`
+	DisplayName     string                     `json:"display_name,omitempty"`
+	Kind            string                     `json:"kind,omitempty"`
+	UpstreamModel   string                     `json:"upstream_model,omitempty"`
+	Dimensions      int                        `json:"dimensions,omitempty"`
 	Platform        string                     `json:"platform"`
 	Pricing         *userSupportedModelPricing `json:"pricing"`
 	OfficialPricing *modelPlazaOfficialPricing `json:"official_pricing"`
@@ -201,7 +205,7 @@ func toModelPlazaGroupDTO(g *service.PlazaGroup, userRates map[int64]float64) mo
 		for _, option := range m.ToolModels {
 			toolModels = append(toolModels, modelPlazaToolModel{Name: option.Name, Pricing: toUserPricing(option.Pricing)})
 		}
-		models = append(models, modelPlazaModel{
+		item := modelPlazaModel{
 			Name:             m.Name,
 			Platform:         m.Platform,
 			Pricing:          toUserPricing(m.Pricing),
@@ -211,7 +215,12 @@ func toModelPlazaGroupDTO(g *service.PlazaGroup, userRates map[int64]float64) mo
 			ToolName:         m.ToolName,
 			Endpoint:         m.Endpoint,
 			ToolModels:       toolModels,
-		})
+		}
+		if m.Detail != nil {
+			item.DisplayName, item.Kind = m.Detail.DisplayName, m.Detail.Kind
+			item.UpstreamModel, item.Dimensions = m.Detail.UpstreamModel, m.Detail.Dimensions
+		}
+		models = append(models, item)
 	}
 	dto := modelPlazaGroup{
 		ID:                        g.ID,

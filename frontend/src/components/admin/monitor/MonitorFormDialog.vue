@@ -434,10 +434,20 @@ const apiModeOptions = computed<{ value: APIMode; label: string; hint: string }[
     label: t('admin.channelMonitor.form.apiModeResponses'),
     hint: t('admin.channelMonitor.form.apiModeResponsesHint'),
   },
+  {
+    value: 'embeddings',
+    label: t('admin.channelMonitor.form.apiModeEmbeddings'),
+    hint: t('admin.channelMonitor.form.apiModeEmbeddingsHint'),
+  },
+  {
+    value: 'rerank',
+    label: t('admin.channelMonitor.form.apiModeRerank'),
+    hint: t('admin.channelMonitor.form.apiModeRerankHint'),
+  },
 ])
 
 function normalizeAPIMode(mode: APIMode | undefined | null): APIMode {
-  return mode === API_MODE_RESPONSES ? API_MODE_RESPONSES : API_MODE_CHAT_COMPLETIONS
+  return mode ?? API_MODE_CHAT_COMPLETIONS
 }
 
 function apiModeButtonClass(mode: APIMode): string {
@@ -450,10 +460,8 @@ function apiModeButtonClass(mode: APIMode): string {
 
 function templateOptionLabel(tpl: ChannelMonitorTemplate): string {
   if (tpl.provider !== PROVIDER_OPENAI) return tpl.name
-  const labelKey = normalizeAPIMode(tpl.api_mode) === API_MODE_RESPONSES
-    ? 'admin.channelMonitor.form.apiModeResponses'
-    : 'admin.channelMonitor.form.apiModeChatCompletions'
-  return `${tpl.name} · ${t(labelKey)}`
+  const option = apiModeOptions.value.find(mode => mode.value === normalizeAPIMode(tpl.api_mode))
+  return option ? `${tpl.name} · ${option.label}` : tpl.name
 }
 
 function clearRequestSnapshot() {

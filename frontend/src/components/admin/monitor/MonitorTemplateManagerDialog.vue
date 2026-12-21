@@ -501,6 +501,16 @@ const apiModeOptions = computed<{ value: APIMode; label: string; hint: string }[
     label: t('admin.channelMonitor.form.apiModeResponses'),
     hint: t('admin.channelMonitor.form.apiModeResponsesHint'),
   },
+  {
+    value: 'embeddings',
+    label: t('admin.channelMonitor.form.apiModeEmbeddings'),
+    hint: t('admin.channelMonitor.form.apiModeEmbeddingsHint'),
+  },
+  {
+    value: 'rerank',
+    label: t('admin.channelMonitor.form.apiModeRerank'),
+    hint: t('admin.channelMonitor.form.apiModeRerankHint'),
+  },
 ])
 
 watch(() => form.provider, (provider) => {
@@ -510,7 +520,7 @@ watch(() => form.provider, (provider) => {
 })
 
 function normalizeAPIMode(mode: APIMode | undefined | null): APIMode {
-  return mode === API_MODE_RESPONSES ? API_MODE_RESPONSES : API_MODE_CHAT_COMPLETIONS
+  return mode ?? API_MODE_CHAT_COMPLETIONS
 }
 
 function apiModeButtonClass(mode: APIMode): string {
@@ -522,9 +532,7 @@ function apiModeButtonClass(mode: APIMode): string {
 }
 
 function apiModeLabel(mode: APIMode): string {
-  return normalizeAPIMode(mode) === API_MODE_RESPONSES
-    ? t('admin.channelMonitor.form.apiModeResponses')
-    : t('admin.channelMonitor.form.apiModeChatCompletions')
+  return apiModeOptions.value.find(option => option.value === normalizeAPIMode(mode))?.label ?? normalizeAPIMode(mode)
 }
 
 function apiModeBadgeClass(mode: APIMode): string {

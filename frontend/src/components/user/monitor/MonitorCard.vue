@@ -46,7 +46,7 @@
     <!-- Metrics -->
     <MonitorMetricPair
       primary-icon="bolt"
-      :primary-label="t('monitorCommon.dialogLatency')"
+      :primary-label="t(item.api_mode === 'embeddings' ? 'monitorCommon.embeddingLatency' : item.api_mode === 'rerank' ? 'monitorCommon.rerankLatency' : 'monitorCommon.dialogLatency')"
       :primary-value="formatLatency(item.primary_latency_ms)"
       primary-unit="ms"
       secondary-icon="globe"

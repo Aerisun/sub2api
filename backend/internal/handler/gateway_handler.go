@@ -1325,7 +1325,15 @@ func (h *GatewayHandler) compositeAvailableModels(ctx context.Context, groupID *
 
 func writeModelsList(c *gin.Context, platform string, modelIDs []string) {
 	if c.GetBool("internal_chat_authenticated") {
-		modelIDs = slices.DeleteFunc(slices.Clone(modelIDs), service.IsStandardOpenAIRealtimeModel)
+		apiKey, _ := middleware2.GetAPIKeyFromContext(c)
+		modelIDs = slices.DeleteFunc(slices.Clone(modelIDs), func(id string) bool {
+			if apiKey != nil && apiKey.Group != nil {
+				if kind := apiKey.Group.ModelAllowlist.ModelDetail(id).Kind; kind != "" {
+					return kind != "chat"
+				}
+			}
+			return service.IsStandardOpenAIRealtimeModel(id)
+		})
 	}
 	if platform == service.PlatformOpenAI {
 		writeOpenAIModelsList(c, modelIDs)

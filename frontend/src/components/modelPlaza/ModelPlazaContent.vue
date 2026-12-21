@@ -156,7 +156,7 @@ const filteredGroup = computed(() => {
     .filter(
       (model) =>
         (selectedBrand.value === 'all' || plazaBrand(model).provider === selectedBrand.value) &&
-        (!query || model.name.toLowerCase().includes(query) ||
+        (!query || [model.name, model.display_name, model.upstream_model].some(name => name?.toLowerCase().includes(query)) ||
           (model.tool_name && t(`modelPlaza.cards.${toolLabelKey(model.tool_name)}`).toLowerCase().includes(query))),
     )
     .sort(

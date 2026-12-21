@@ -47,6 +47,10 @@ export interface PlazaTimePricing {
 }
 
 export interface PlazaModel {
+  display_name?: string
+  upstream_model?: string
+  kind?: 'chat' | 'embedding' | 'rerank' | 'image' | 'realtime'
+  dimensions?: number
   tool_models?: { name: string; pricing: UserSupportedModelPricing | null }[]
   tool_name?: string
   endpoint?: string

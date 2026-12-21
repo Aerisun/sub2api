@@ -301,6 +301,18 @@ const bodyModeHint = computed(() => {
 })
 
 const bodyPlaceholder = computed(() => {
+  if (props.provider === PROVIDER_OPENAI && props.apiMode === 'embeddings') {
+    const body = props.bodyOverrideMode === 'merge'
+      ? { dimensions: 256 }
+      : { model: 'embedding-model', input: '西湖', dimensions: 256 }
+    return JSON.stringify(body, null, 2)
+  }
+  if (props.provider === PROVIDER_OPENAI && props.apiMode === 'rerank') {
+    const body = props.bodyOverrideMode === 'merge'
+      ? { return_documents: false }
+      : { model: 'rerank-model', query: '西湖', documents: ['广州塔', '杭州西湖'], top_n: 1 }
+    return JSON.stringify(body, null, 2)
+  }
   if (props.provider === PROVIDER_OPENAI && props.apiMode === API_MODE_RESPONSES) {
     if (props.bodyOverrideMode === 'merge') {
       return '{\n  "max_output_tokens": 20\n}'

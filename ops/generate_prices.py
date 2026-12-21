@@ -41,8 +41,8 @@ def per_million(value):
     return "$" + format(amount.normalize(), "f")
 
 
-def family(model):
-    return next(label for prefix, label in FAMILY.items() if model.lower().startswith(prefix))
+def family(model, default="其他"):
+    return next((label for prefix, label in FAMILY.items() if model.lower().startswith(prefix)), default)
 
 
 def main():
@@ -55,6 +55,9 @@ def generate(group, *, output=OUTPUT):
     if group["platform"] != "composite" or group["status"] != "active":
         raise RuntimeError("Public price page requires the active customer composite group")
     allowed = set(group["model_allowlist"]["models"])
+    details = group["model_allowlist"].get("model_details", {})
+    upstreams = {name: details.get(name.lower(), {}).get("upstream_model", "") for name in allowed}
+    labels = {name: family(upstreams[name], family(name)) for name in allowed}
     prices = {model: entry for entry in group["model_pricing"] for model in entry["models"]}
     catalog = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
     delegated = catalog.get("delegated_capabilities", {})
@@ -77,7 +80,8 @@ def generate(group, *, output=OUTPUT):
         "reseller_alias": "转接商别名",
         "site_standard": "本站售价", "site_image": "本站按张价",
     }
-    for model in sorted(allowed, key=lambda name: (list(FAMILY.values()).index(family(name)), name)):
+    family_order = [*dict.fromkeys(FAMILY.values()), "其他"]
+    for model in sorted(allowed, key=lambda name: (family_order.index(labels[name]), name)):
         entry = prices[model]
         if model == "image_generation":
             cells = '<td>—</td>' * 5 + '<td>按所选图片模型及分辨率</td>'
@@ -89,13 +93,13 @@ def generate(group, *, output=OUTPUT):
             cells = '<td>—</td>' * 5 + f'<td>{image_price or "$"+format(entry["per_request_price"], "g")+" / 张"}</td>'
         else:
             cells = "".join(f"<td>{per_million(entry.get(column))}</td>" for column in PRICE_COLUMNS)
-        label = family(model)
+        label = labels[model]
         source = sources.get(model)
         origin = (f'<a href="{escape(source["source"], quote=True)}" target="_blank" rel="noopener noreferrer" '
                   f'title="{escape(source["note"], quote=True)}">{escape(source_labels[source["status"]])}</a>'
                   if source else "待核对")
         rows.append(
-            f'<tr data-search="{escape((label + " " + model).lower())}">'
+            f'<tr data-search="{escape((label + " " + model + (" " + upstreams[model] if upstreams[model] else "")).lower())}">'
             f'<td><span class="docs-family">{escape(label)}</span><code>{escape(model)}</code></td>'
             f'{cells}<td>{origin}</td></tr>'
         )
@@ -120,7 +124,7 @@ def generate(group, *, output=OUTPUT):
     content = content.replace('<th>图片输出</th></tr>', '<th>图片输出</th><th>计价来源</th></tr>')
     content = content.replace('<th>图片输出</th>', '<th>图片 / 工具计费</th>')
     notes = ('<div class="docs-sources"><p>Qwen Flash/Max 和 Nemotron 使用本站售价，包含推理、上游与运维服务费用。'
-             '来源链接用于查看官方或上游参考资料，不表示本站售价是原厂官方价。'
+             '向量编码与重排使用本站售价，来源链接用于查看上游参考资料。'
              'DeepSeek 采用七牛繁忙时段固定参考价，未实现原厂峰谷自动切换。</p>'
              '<p>图片使用上表各模型独立的 1K / 2K / 4K 每张售价，按实际生成张数计费；任务轮询不重复收取图片费用。'
              '这些是本站按张售价，不是原厂按 Token 计算的价格。</p>'

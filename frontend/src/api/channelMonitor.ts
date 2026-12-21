@@ -22,6 +22,7 @@ export interface MonitorTimelinePoint {
 }
 
 export interface UserMonitorView {
+  api_mode?: 'chat_completions' | 'responses' | 'embeddings' | 'rerank'
   id: number
   name: string
   provider: Provider

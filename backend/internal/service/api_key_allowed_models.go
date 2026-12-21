@@ -41,7 +41,8 @@ func (k *APIKey) WithModelRestrictions() *APIKey {
 			models = append(models, model)
 		}
 	}
-	group.ModelAllowlist = GroupModelAllowlist{Enabled: true, Models: models}
+	group.ModelAllowlist.Enabled = true
+	group.ModelAllowlist.Models = models
 	key.Group = &group
 	return &key
 }

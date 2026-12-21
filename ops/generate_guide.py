@@ -52,8 +52,11 @@ SPECIAL = {
 }
 
 
-def kind(model):
+def kind(model, details=None):
     name = model.lower()
+    published = (details or {}).get(name, {}).get('kind')
+    if published in SPECIAL or published == 'chat':
+        return published
     if name in api.EMBEDDING_MODELS or '-embed-' in name:
         return 'embedding'
     if name in api.RERANK_MODELS or '-rerank-' in name:
@@ -65,26 +68,33 @@ def kind(model):
     return 'chat'
 
 
-def family(model):
-    if kind(model) in SPECIAL:
-        return SPECIAL[kind(model)]
+def family(model, details=None):
+    if kind(model, details) in SPECIAL:
+        return SPECIAL[kind(model, details)]
     return next((label for prefix, label in FAMILIES if model.lower().startswith(prefix)), '其他')
 
 
-def ordered(models):
+def ordered(models, details=None):
     labels = [label for _, label in FAMILIES] + ['其他', *SPECIAL.values()]
-    return sorted(set(models) - TOOL_IDS, key=lambda model: (labels.index(family(model)), model))
+    return sorted(set(models) - TOOL_IDS, key=lambda model: (labels.index(family(model, details)), model))
 
 
-def render_catalog(models):
+def render_catalog(models, details=None):
+    details = details or {}
     groups = {}
-    for model in ordered(models):
-        groups.setdefault(family(model), []).append(model)
+    for model in ordered(models, details):
+        groups.setdefault(family(model, details), []).append(model)
     output = []
     for label, entries in groups.items():
         buttons = ''.join(
             f'<button class="docs-model-id docs-copy btn btn-secondary" type="button" '
-            f'data-model-id="{escape(model)}" data-model-kind="{kind(model)}" '
+            f'data-model-id="{escape(model)}" data-model-kind="{kind(model, details)}" '
+            f'data-model-label="{escape(details.get(model.lower(), {}).get("display_name", model))}" '
+            f'data-copy="{escape(model)}" aria-label="复制 {escape(model)}">'
+            f'{escape(details.get(model.lower(), {}).get("display_name", model))}</button>'
+            if model.lower() in details else
+            f'<button class="docs-model-id docs-copy btn btn-secondary" type="button" '
+            f'data-model-id="{escape(model)}" data-model-kind="{kind(model, details)}" '
             f'data-copy="{escape(model)}" aria-label="复制 {escape(model)}">{escape(model)}</button>'
             for model in entries
         )
@@ -93,10 +103,10 @@ def render_catalog(models):
     return '\n'.join(output)
 
 
-def chat_model_catalog(models):
+def chat_model_catalog(models, details=None):
     entries = {}
-    for model in ordered(models):
-        if kind(model) != 'chat':
+    for model in ordered(models, details):
+        if kind(model, details) != 'chat':
             continue
         entry = {'name': model}
         if model in MODEL_LIMITS:
@@ -147,18 +157,19 @@ def guide_models(group):
     priced = {model for entry in group['model_pricing'] for model in entry['models']}
     if not models or models - priced:
         raise RuntimeError('Guide models must have configured prices')
-    return ordered(models)
+    return ordered(models, group['model_allowlist'].get('model_details'))
 
 
 def generate(group, *, guide_path=GUIDE, catalog_path=None):
     models = guide_models(group)
+    details = group['model_allowlist'].get('model_details', {})
     content = guide_path.read_text()
     start, end = '<!-- MODEL_IDS_START -->', '<!-- MODEL_IDS_END -->'
     if content.count(start) != 1 or content.count(end) != 1:
         raise RuntimeError('Guide model catalog markers missing or duplicated')
     before, remainder = content.split(start)
     _, after = remainder.split(end)
-    content = before + start + '\n' + render_catalog(models) + '\n' + end + after
+    content = before + start + '\n' + render_catalog(models, details) + '\n' + end + after
     content, count = re.subn(r'(<span\b[^>]*\bid="models-count"[^>]*>)[^<]*(</span>)',
                             lambda match: match[1] + str(len(models)) + ' 个模型' + match[2], content)
     if count != 1:
@@ -166,7 +177,7 @@ def generate(group, *, guide_path=GUIDE, catalog_path=None):
     guide_path.write_text(content)
     catalog_path = catalog_path or ROOT / 'frontend/src/config/aerisunModels.json'
     catalog_path.parent.mkdir(parents=True, exist_ok=True)
-    catalog = chat_model_catalog(models)
+    catalog = chat_model_catalog(models, details)
     catalog_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + '\n')
     print(f'Published {len(models)} guide model IDs and {len(catalog)} shared chat models.')
 

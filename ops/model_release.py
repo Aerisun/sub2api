@@ -1,6 +1,7 @@
 """Publish model changes across the live Compose deployment from one JSON file."""
 import argparse
 import copy
+from datetime import datetime, timezone
 import fcntl
 import json
 import os
@@ -47,13 +48,15 @@ def rows(table, fields, condition):
     return json.loads(sql(query))
 
 
-def active_routes():
-    return rows('composite_model_routes', 'id, group_id, public_model, upstream_model, target_platform, enabled',
-                'deleted_at IS NULL AND enabled')
+def exact_routes():
+    return rows('composite_model_routes', 'id, group_id, public_model, upstream_model, target_platform, endpoint, enabled',
+                "deleted_at IS NULL AND match_type='exact'")
 
 
-def snapshot(retired, extra_accounts, route_accounts):
+def snapshot(retired, extra_accounts, route_accounts, replacing, monitored):
     names = ','.join(map(literal, retired)) or 'NULL'
+    mapping_names = ','.join(map(literal, retired | replacing)) or 'NULL'
+    monitor_names = ','.join(map(literal, retired | monitored)) or 'NULL'
     account_ids = ','.join(map(str, extra_accounts | route_accounts)) or 'NULL'
     return {
         'groups': rows('groups', 'id, status, platform, model_allowlist, model_pricing',
@@ -62,11 +65,12 @@ def snapshot(retired, extra_accounts, route_accounts):
             "id, platform, status, schedulable, credentials->'model_mapping' AS model_mapping, extra",
             f"""deleted_at IS NULL AND (id IN ({account_ids}) OR EXISTS (
                 SELECT 1 FROM jsonb_each_text(coalesce(credentials->'model_mapping','{{}}'::jsonb)) m
-                WHERE lower(m.key) IN ({names}) OR lower(m.value) IN ({names})))"""),
-        'composite_model_routes': active_routes(),
+                WHERE lower(m.key) IN ({mapping_names}) OR lower(m.value) IN ({names})))"""),
+        'composite_model_routes': exact_routes(),
         'channel_monitors': rows('channel_monitors',
-            'id, primary_model, name, enabled, last_checked_at, body_override',
-            f'enabled AND lower(primary_model) IN ({names})'),
+            'id, primary_model, extra_models, name, enabled, last_checked_at, body_override, body_override_mode, api_mode, interval_seconds, jitter_seconds',
+            f'''enabled AND (lower(primary_model) IN ({monitor_names}) OR EXISTS (
+                SELECT 1 FROM jsonb_array_elements_text(extra_models) AS model WHERE lower(model) IN ({names})))'''),
         'api_keys': rows('api_keys', 'id, status, allowed_models',
             f'deleted_at IS NULL AND allowed_models ?| array[{names}]'),
     }
@@ -86,7 +90,10 @@ def configuration(spec, site):
     route_accounts = {item['account_id'] for item, _ in changes}
     if any(type(ident) is not int or ident <= 0 for ident in route_accounts | extra_accounts.keys()):
         raise ValueError('Account IDs must be positive integers')
-    before = snapshot(retired, set(extra_accounts), route_accounts)
+    replacing = {item['id'].lower(): item['account_id'] for item, _ in changes if item.get('replace') is True}
+    monitored = {item['id'].lower() for item, _ in public}
+    monitored |= {item['monitor_from'].lower() for item, _ in public if item.get('monitor_from')}
+    before = snapshot(retired, set(extra_accounts), route_accounts, set(replacing), monitored)
     current = copy.deepcopy(before)
     groups = current['groups']
     accounts = {account['id']: account for account in current['accounts']}
@@ -94,8 +101,10 @@ def configuration(spec, site):
         if group['model_allowlist'] is not None:
             model_list = group['model_allowlist'].get('models') or []
             group['model_allowlist']['models'] = [name for name in model_list if name.lower() not in retired]
-            if group['model_allowlist']['enabled'] and not group['model_allowlist']['models']:
-                raise ValueError(f"Group {group['id']} would have an empty model allowlist")
+            if 'model_details' in group['model_allowlist']:
+                details = group['model_allowlist']['model_details']
+                group['model_allowlist']['model_details'] = {name: detail for name, detail in details.items()
+                                                              if name.lower() not in retired}
         prices = group['model_pricing'] or []
         for price in prices:
             price['models'] = [name for name in price['models'] if name.lower() not in retired]
@@ -103,10 +112,11 @@ def configuration(spec, site):
     for account in accounts.values():
         mapping = account['model_mapping'] or {}
         account['model_mapping'] = {name: dest for name, dest in mapping.items()
-                                    if name.lower() not in retired and dest.lower() not in retired}
+                                    if name.lower() not in retired and dest.lower() not in retired
+                                    and replacing.get(name.lower(), account['id']) == account['id']}
         metadata = (account['extra'] or {}).get('upstream_model_metadata', {}).get('models', {})
         for model in list(metadata):
-            if model.lower() in retired:
+            if model.lower() in retired or replacing.get(model.lower(), account['id']) != account['id']:
                 del metadata[model]
     for ident, extra in extra_accounts.items():
         accounts[ident]['extra'] = {**(accounts[ident]['extra'] or {}), **extra}
@@ -114,7 +124,10 @@ def configuration(spec, site):
         if {route['public_model'].lower(), route['upstream_model'].lower()} & retired:
             route['enabled'] = False
     for monitor in current['channel_monitors']:
-        monitor['enabled'] = False
+        if monitor['primary_model'].lower() in retired:
+            monitor['enabled'] = False
+        elif 'extra_models' in monitor:
+            monitor['extra_models'] = [model for model in monitor['extra_models'] if model.lower() not in retired]
     for key in current['api_keys']:
         models = [name for name in key['allowed_models'] if name.lower() not in retired]
         if models:
@@ -123,14 +136,21 @@ def configuration(spec, site):
             key['status'] = 'disabled'
 
     routes, memberships = [], set()
+    current['new_monitors'] = []
     for item, publish in changes:
         name, upstream, ident = item['id'], item['upstream_model'], item['account_id']
         if not MODEL_ID.fullmatch(upstream) or upstream.lower() in retired:
             raise ValueError(f'Invalid upstream model for {name}')
         account = accounts[ident]
+        endpoint = item.get('endpoint', 'any')
+        if endpoint not in ('any', 'chat_completions', 'responses', 'messages', 'embeddings', 'rerank', 'images', 'realtime'):
+            raise ValueError(f'Unsupported endpoint for {name}')
+        kind = item.get('kind', {'embeddings': 'embedding', 'rerank': 'rerank',
+                                 'images': 'image', 'realtime': 'realtime'}.get(endpoint, 'chat'))
+        detail = {**item.get('catalog', {}), 'kind': kind, 'upstream_model': upstream}
         if not account['schedulable'] or account['status'] != 'active':
             raise ValueError(f'Account {ident} is unavailable')
-        if account['model_mapping'].get(name, upstream) != upstream:
+        if name.lower() not in replacing and account['model_mapping'].get(name, upstream) != upstream:
             raise ValueError(f'{name} is already mapped to a different upstream')
         account['model_mapping'][name] = upstream
         if publish and 'metadata' in item:
@@ -147,22 +167,32 @@ def configuration(spec, site):
             published_groups.append(gid)
             if publish:
                 allowlist = group['model_allowlist']
-                if allowlist and allowlist['enabled'] and name not in allowlist['models']:
+                if allowlist is None:
+                    allowlist = group['model_allowlist'] = {'enabled': False, 'models': []}
+                if allowlist['enabled'] and name not in allowlist['models']:
                     allowlist['models'].append(name)
-                pricing = item['pricing']
-                if not all(type(pricing.get(field)) in (int, float) and pricing[field] >= 0
-                           for field in ('input_price', 'output_price')):
-                    raise ValueError(f'{name} requires input/output prices per token')
+                allowlist.setdefault('model_details', {})[name.lower()] = detail
                 records = group['model_pricing']
                 if not any(name in price['models'] for price in records):
+                    pricing = item.get('pricing') or {}
+                    if not all(type(pricing.get(field)) in (int, float) and pricing[field] >= 0
+                               for field in ('input_price', 'output_price')):
+                        raise ValueError(f'{name} requires input/output prices per token')
                     records.append({**pricing, 'models': [name], 'platform': platform})
             if group['platform'] == 'composite':
                 matching = [route for route in current['composite_model_routes']
-                            if route['enabled'] and route['group_id'] == gid and route['public_model'] == name]
-                if any(route['upstream_model'] != name or route['target_platform'] != platform for route in matching):
+                            if route['group_id'] == gid and route['public_model'] == name]
+                existing = next((route for route in matching if route.get('endpoint', 'any') == endpoint), None)
+                conflicts = [route for route in matching if route['enabled'] and (
+                    route is not existing or route['upstream_model'] != name or route['target_platform'] != platform)]
+                if conflicts and name.lower() not in replacing:
                     raise ValueError(f'Conflicting route for {name} in group {gid}')
-                if not matching:
-                    routes.append((gid, name, platform))
+                for route in conflicts:
+                    route['enabled'] = False
+                if existing is None:
+                    routes.append((gid, name, platform, endpoint))
+                else:
+                    existing.update(enabled=True, upstream_model=name, target_platform=platform)
             memberships.add((ident, gid))
         if not published_groups:
             raise ValueError(f'No active groups can route {name}')
@@ -172,18 +202,65 @@ def configuration(spec, site):
             monitor.update(enabled=True, primary_model=name,
                            name=item.get('metadata', {}).get('display_name', name), last_checked_at=None,
                            body_override=item.get('probe_body', {'max_tokens': 256}))
+        elif publish:
+            configure_monitor(item, detail, account, endpoint, site, before, current)
+    for group in groups:
+        allowlist = group['model_allowlist']
+        if allowlist and allowlist['enabled'] and not allowlist.get('models'):
+            raise ValueError(f"Group {group['id']} would have an empty model allowlist")
     memberships = [pair for pair in sorted(memberships) if sql(
         f'SELECT count(*) FROM account_groups WHERE account_id={pair[0]} AND group_id={pair[1]};') == '0']
     return before, current, routes, memberships
+
+
+def configure_monitor(item, detail, account, endpoint, site, before, after):
+    options = item.get('monitor') or {}
+    source = options.get('source_id', site.get('model_monitor_sources', {}).get(account['platform']))
+    # Image and realtime calls need an explicit probe choice and budget.
+    if source is None or (detail['kind'] in ('image', 'realtime') and not options):
+        return
+    if type(source) is not int or source <= 0:
+        raise ValueError('Monitor source ID must be a positive integer')
+    name = item['id']
+    mode = options.get('api_mode', endpoint if endpoint in ('embeddings', 'rerank', 'responses') else 'chat_completions')
+    if mode not in ('chat_completions', 'responses', 'embeddings', 'rerank'):
+        raise ValueError(f'Unsupported monitor mode for {name}')
+    interval = options.get('interval_seconds', 3600 if mode in ('embeddings', 'rerank') else 1800)
+    if type(interval) is not int or not 15 <= interval <= 10800:
+        raise ValueError(f'Invalid monitor interval for {name}')
+    jitter = options.get('jitter_seconds', min(120, interval // 10, interval - 15))
+    if type(jitter) is not int or not 0 <= jitter <= interval - 15:
+        raise ValueError(f'Invalid monitor jitter for {name}')
+    override = options.get('body_override')
+    if override is None and account['platform'] == 'openai' and mode == 'chat_completions':
+        override = {'max_tokens': 256}
+    record = {'primary_model': name, 'name': detail.get('display_name', name), 'source': source,
+              'api_mode': mode, 'interval_seconds': interval, 'jitter_seconds': jitter,
+              'body_override_mode': 'merge' if override else 'off', 'body_override': override,
+              'created_at': datetime.now(timezone.utc).isoformat()}
+    existing = [m for m in after['channel_monitors'] if m['enabled'] and m['primary_model'].lower() == name.lower()]
+    if not item.get('replace') and existing:
+        return
+    prior_models = [g['model_allowlist'].get('model_details', {}).get(name.lower())
+                    for g in before['groups'] if g['model_allowlist']]
+    if len(existing) == 1 and any(previous == detail for previous in prior_models) and all(
+            existing[0].get(key) == record[key] for key in ('api_mode', 'interval_seconds', 'jitter_seconds',
+                                                          'name', 'body_override', 'body_override_mode')):
+        return
+    for monitor in existing:
+        monitor['enabled'] = False
+    after['new_monitors'].append(record)
 
 
 def migration(before, after, routes, memberships, *, rollback=False):
     delimiter = f'$release_{uuid4().hex}$'
     columns = {
         'groups': {'model_allowlist': '::jsonb', 'model_pricing': '::jsonb'},
-        'composite_model_routes': {'enabled': '::boolean'},
-        'channel_monitors': {'primary_model': '', 'name': '', 'enabled': '::boolean',
-                             'last_checked_at': '::timestamptz', 'body_override': '::jsonb'},
+        'composite_model_routes': {'enabled': '::boolean', 'upstream_model': '', 'target_platform': ''},
+        'channel_monitors': {'primary_model': '', 'extra_models': '::jsonb', 'name': '', 'enabled': '::boolean',
+                             'last_checked_at': '::timestamptz', 'body_override': '::jsonb',
+                             'body_override_mode': '', 'api_mode': '', 'interval_seconds': '::integer',
+                             'jitter_seconds': '::integer'},
         'api_keys': {'allowed_models': '::jsonb', 'status': ''},
     }
     yield "BEGIN;"
@@ -220,15 +297,30 @@ def migration(before, after, routes, memberships, *, rollback=False):
         else:
             yield f"INSERT INTO account_groups(account_id,group_id,priority) VALUES ({ident},{gid},1);"
         changed_accounts.add(ident)
-    for gid, name, platform in routes:
+    for gid, name, platform, endpoint in routes:
         model = literal(name)
         if rollback:
             yield (f"DELETE FROM composite_model_routes WHERE group_id={gid} AND public_model={model} "
-                   "AND notes='Published by model_release';")
+                   f"AND match_type='exact' AND endpoint={literal(endpoint)} AND target_platform={literal(platform)} "
+                   "AND notes='Published by model_release' AND deleted_at IS NULL;")
         else:
             yield (f"INSERT INTO composite_model_routes(group_id,public_model,match_type,target_platform,"
                    f"upstream_model,endpoint,priority,enabled,notes) VALUES ({gid},{model},'exact',"
-                   f"{literal(platform)},{model},'any',1,true,'Published by model_release');")
+                   f"{literal(platform)},{model},{literal(endpoint)},1,true,'Published by model_release');")
+    for monitor in (before if rollback else after).get('new_monitors', []):
+        model, stamp = literal(monitor['primary_model']), literal(monitor['created_at'], '::timestamptz')
+        if rollback:
+            yield f"UPDATE channel_monitors SET enabled=false WHERE primary_model={model} AND created_at={stamp};"
+        else:
+            yield (
+                "INSERT INTO channel_monitors(name,provider,endpoint,api_key_encrypted,primary_model,group_name,"
+                "enabled,interval_seconds,jitter_seconds,body_override_mode,body_override,api_mode,created_by,created_at) "
+                f"SELECT {literal(monitor['name'])},provider,endpoint,api_key_encrypted,{model},group_name,true,"
+                f"{monitor['interval_seconds']},{monitor['jitter_seconds']},{literal(monitor['body_override_mode'])},"
+                f"{literal(monitor['body_override'],'::jsonb')},{literal(monitor['api_mode'])},created_by,{stamp} "
+                f"FROM channel_monitors WHERE id={monitor['source']} AND api_key_encrypted<>'';"
+            )
+            yield "IF NOT FOUND THEN RAISE EXCEPTION 'Monitor credential source is unavailable'; END IF;"
     yield f"END {delimiter};"
     group_ids = [group['id'] for group in after['groups']]
     ids = ','.join(map(str, group_ids)) or "NULL"
@@ -247,6 +339,8 @@ def prepare(spec, stage, site):
     for name, source, target in (('apply', before, after), ('rollback', after, before)):
         statements = migration(source, target, routes, memberships, rollback=name == 'rollback')
         (stage/f'{name}.sql').write_text('\n'.join(statements) + '\n')
+    if after['new_monitors'] or before['channel_monitors'] != after['channel_monitors']:
+        (stage/'reload-monitors').touch()
     pool = POOL.read_text()
     configured = json.loads(pool)
     retired = {name.lower() for name in spec.get('retire', [])}
@@ -283,6 +377,11 @@ def restart_pool():
                     '--wait-timeout', '45', 'nvidia-pool'], check=True, timeout=55)
 
 
+def restart_gateway():
+    subprocess.run([*COMPOSE, 'up', '-d', '--no-deps', '--force-recreate', '--wait',
+                    '--wait-timeout', '60', 'sub2api'], check=True, timeout=75)
+
+
 def apply(stage, site):
     public = ROOT/site['public_directory']
     targets = {**{public/name: name for name in ('api-guide.html', 'model-prices.html')},
@@ -293,6 +392,7 @@ def apply(stage, site):
     if POOL.read_bytes() != old_pool:
         raise RuntimeError('Pool configuration changed after planning')
     committed = False
+    reload_monitors = (stage/'reload-monitors').is_file()
     try:
         if new_pool != old_pool:
             replace_file(POOL, new_pool)
@@ -301,6 +401,8 @@ def apply(stage, site):
         committed = True
         for path, name in targets.items():
             replace_file(path, (stage/name).read_bytes())
+        if reload_monitors:
+            restart_gateway()
     except BaseException:
         if committed:
             sql((stage/'rollback.sql').read_text())
