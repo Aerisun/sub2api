@@ -12,6 +12,9 @@ SERVER = {"name": "aerisun-internal-tools", "version": "1.1.0"}
 def envelope(body, result, modern):
     if modern:
         result = {"resultType": "complete", **result}
+        if result["resultType"] == "complete" and body["method"] in ("server/discover", "tools/list"):
+            # Availability depends on the caller's current tool permissions.
+            result.update(ttlMs=0, cacheScope="private")
     return {"jsonrpc": "2.0", "id": body["id"], "result": result}
 
 

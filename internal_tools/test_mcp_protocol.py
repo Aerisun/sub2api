@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from internal_tools import http_api, mcp_protocol as mcp
+from internal_tools import http_api, mcp_protocol as mcp, registry
 from internal_tools.mcp_stdio import transport_headers
 from internal_tools.test_web_search import FakeHandler
 from internal_tools.web_search import DEFINITION
@@ -34,6 +34,26 @@ class ModernMcpTests(unittest.TestCase):
                                     "params": {"protocolVersion": version}})["result"]
             self.assertEqual(result["protocolVersion"], version)
             self.assertNotIn("resultType", result)
+            tools = self.dispatch({"jsonrpc": "2.0", "id": 0, "method": "tools/list"},
+                                  headers={"MCP-Protocol-Version": version})
+            self.assertEqual(tools["result"], {"tools": [DEFINITION]})
+
+    def test_discovery_and_tool_list_serialize_private_cache_hints(self, catalogue):
+        for method, tools in (("server/discover", []), ("tools/list", []),
+                              ("tools/list", list(registry.DEFINITIONS))):
+            with self.subTest(method=method, tool_count=len(tools)):
+                catalogue.return_value = tools
+                body = request(method)
+                body["id"] = 0
+                response = self.dispatch(body)
+                self.assertEqual(response["id"], 0)
+                result = response["result"]
+                self.assertEqual(result["resultType"], "complete")
+                self.assertIs(type(result["ttlMs"]), int)
+                self.assertEqual(result["ttlMs"], 0)
+                self.assertEqual(result["cacheScope"], "private")
+                if method == "tools/list":
+                    self.assertEqual(result["tools"], tools)
 
     def test_validation_precedes_execution_and_signals_supported_versions(self, _):
         body = request("tools/call", {"name": "web_search", "arguments": {"query": "docs"}})
@@ -60,6 +80,8 @@ class ModernMcpTests(unittest.TestCase):
         with patch("internal_tools.http_api.registry.execute", return_value={"name": "web_search", "output": {}}):
             result = self.dispatch(body)["result"]
         self.assertEqual(result["resultType"], "complete")
+        self.assertNotIn("ttlMs", result)
+        self.assertNotIn("cacheScope", result)
         self.assertEqual(json.loads(result["content"][0]["text"]), result["structuredContent"])
         body["params"]["arguments"] = {"query": "   "}
         result = self.dispatch(body)["result"]
