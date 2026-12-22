@@ -2318,3 +2318,48 @@ func TestForwardAsAnthropic_AstraContinuationRestoresHistoryAndDisablesUnsupport
 	require.False(t, isOpenAICompatPreviousResponseUnsupported(http.StatusUnauthorized, "previous_response_id is not available for this user", nil))
 	require.False(t, isOpenAICompatPreviousResponseUnsupported(http.StatusBadRequest, "The model is not available for this user", nil))
 }
+
+func TestForwardAsAnthropic_CurrentCodexCacheRouting(t *testing.T) {
+	for _, model := range []string{"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.6-sol"} {
+		t.Run(model, func(t *testing.T) {
+			account := &Account{
+				ID: 1, Type: AccountTypeOAuth, Platform: PlatformOpenAI,
+				Credentials: map[string]any{"access_token": "oauth-test", "chatgpt_account_id": "acc"},
+			}
+			upstream := &httpUpstreamRecorder{}
+			svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+			forward := func(keyID int64, slug, effort, messages string) (string, string) {
+				resp := openAICompatSSECompletedResponse("resp_ok", slug)
+				resp.Header.Set("x-codex-turn-state", "hint-for-"+slug)
+				upstream.responses = append(upstream.responses, resp)
+				body := []byte(fmt.Sprintf(`{"model":"%s","max_tokens":32,"output_config":{"effort":"%s"},"messages":[%s]}`, slug, effort, messages))
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+				c.Request.Header.Set("X-Claude-Code-Session-Id", "raw-client-session")
+				c.Set("api_key", &APIKey{ID: keyID})
+				_, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", slug)
+				require.NoError(t, err)
+				key := gjson.GetBytes(upstream.lastBody, "prompt_cache_key").String()
+				require.NotEmpty(t, key)
+				require.NotContains(t, key, "raw-client-session")
+				require.Equal(t, key, upstream.lastReq.Header.Get("session_id"))
+				require.False(t, gjson.GetBytes(upstream.lastBody, "previous_response_id").Exists())
+				return key, upstream.lastReq.Header.Get("x-codex-turn-state")
+			}
+			first := `{"role":"user","content":[{"type":"text","text":"first","cache_control":{"type":"ephemeral"}}]}`
+			next := `{"role":"user","content":[{"type":"text","text":"first"}]},{"role":"assistant","content":"ok"},{"role":"user","content":[{"type":"text","text":"second","cache_control":{"type":"ephemeral"}}]}`
+			key, hint := forward(10, model, "medium", first)
+			require.Empty(t, hint)
+			nextKey, hint := forward(10, model, "medium", next)
+			require.Equal(t, key, nextKey)
+			require.Equal(t, "hint-for-"+model, hint)
+			other, hint := forward(11, model, "medium", next)
+			require.NotEqual(t, key, other)
+			require.Empty(t, hint)
+			_, hint = forward(10, "gpt-6-sol", "medium", next)
+			require.Empty(t, hint)
+			_, hint = forward(10, model, "high", next)
+			require.Empty(t, hint)
+		})
+	}
+}

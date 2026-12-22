@@ -15,8 +15,10 @@ const compatPromptCacheKeyPrefix = "compat_cc_"
 func shouldAutoInjectPromptCacheKeyForCompat(model string) bool {
 	trimmed := strings.TrimSpace(strings.ToLower(model))
 	canonical := canonicalizeOpenAIModelAliasSpelling(trimmed)
-	// GPT-6 Sol/Luna share the supported Responses cache identity contract.
-	if canonical == "gpt-6" || canonical == "gpt-6-astra" || isOpenAIGPT61SolModel(canonical) || isOpenAIGPT61TerraModel(canonical) || openai.IsGPT6SolOrLunaModelSpelling(canonical) {
+	// Use the routing catalog as the source of truth for new GPT releases.
+	// Keep the spelling aliases that are resolved outside the exact catalog.
+	if getNormalizedCodexModel(canonical) != "" || canonical == "gpt-6" ||
+		isOpenAIGPT61SolModel(canonical) || isOpenAIGPT61TerraModel(canonical) || openai.IsGPT6SolOrLunaModelSpelling(canonical) {
 		return true
 	}
 	// 仅对 Responses 兼容路径支持的 GPT-5 族开启自动注入，避免 normalizeCodexModel
@@ -27,6 +29,13 @@ func shouldAutoInjectPromptCacheKeyForCompat(model string) bool {
 	normalized := strings.TrimSpace(strings.ToLower(normalizeCodexModel(trimmed)))
 	return strings.HasPrefix(normalized, "gpt-5") || strings.Contains(normalized, "codex")
 }
+
+// GPT-5.6+ cache at message boundaries. Keep the prefix intact even when the
+// upstream credential doesn't support stateful continuation.
+func usesMessageBoundaryPromptCache(model string) bool {
+	return isOpenAIGPT6Model(model) || isOpenAIGPT56Model(model)
+}
+
 func deriveCompatPromptCacheKey(req *apicompat.ChatCompletionsRequest, mappedModel string) string {
 	if req == nil {
 		return ""

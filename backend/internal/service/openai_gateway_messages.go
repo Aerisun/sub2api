@@ -115,8 +115,16 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			compatPromptCacheInjected = true
 		}
 	}
-	if promptCacheKey == "" && shouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
+	compatCacheEnabled := shouldAutoInjectPromptCacheKeyForCompat(upstreamModel)
+	if promptCacheKey == "" && compatCacheEnabled {
 		promptCacheKey = promptCacheKeyFromAnthropicMetadataSession(&anthropicReq)
+		// Some extensions send only this header. An ephemeral cache_control
+		// marker moves on every turn. Prefer the session for stateless replay.
+		if promptCacheKey == "" && account.UsesOpenAICodexProtocol() {
+			if session := ClaudeCodeSessionIDFromHeader(c); session != "" {
+				promptCacheKey = "anthropic-header-" + hashSensitiveValueForLog(session)
+			}
+		}
 		if promptCacheKey == "" {
 			promptCacheKey = deriveAnthropicCacheControlPromptCacheKey(&anthropicReq)
 		}
@@ -132,7 +140,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		compatPromptCacheInjected = promptCacheKey != ""
 	}
 	compatReplayTrimmed := false
-	compatReplayGuardEnabled := shouldAutoInjectPromptCacheKeyForCompat(upstreamModel)
+	compatReplayGuardEnabled := compatCacheEnabled && !usesMessageBoundaryPromptCache(upstreamModel)
 	compatContinuationEnabled := openAICompatContinuationEnabled(account, upstreamModel)
 	previousResponseID := ""
 	if compatContinuationEnabled {
@@ -140,7 +148,6 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	}
 	compatContinuationDisabled := compatContinuationEnabled &&
 		s.isOpenAICompatSessionContinuationDisabled(ctx, c, account, promptCacheKey)
-	compatTurnState := ""
 	// ChatGPT/Codex credentials rely on session_id + x-codex-turn-state; trimming to a
 	// sliding 12-message window makes the cached prefix stall at system/tools.
 	// Keep full replay there so upstream prompt caching can grow turn by turn.
@@ -191,7 +198,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		responsesReq.PreviousResponseID = previousResponseID
 		trimAnthropicCompatResponsesInputToLatestTurn(responsesReq)
 	}
-	if compatReplayGuardEnabled && !account.UsesOpenAICodexProtocol() {
+	if compatCacheEnabled && !account.UsesOpenAICodexProtocol() {
 		appendOpenAICompatClaudeCodeTodoGuard(responsesReq)
 	}
 
@@ -221,11 +228,6 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			zap.String("compat_previous_response_id", truncateOpenAIWSLogValue(previousResponseID, openAIWSIDValueMaxLen)),
 		)
 	}
-	if compatTurnState != "" {
-		logFields = append(logFields, zap.Bool("compat_turn_state_attached", true))
-	}
-	logger.L().Debug("openai messages: model mapping applied", logFields...)
-
 	// 4. Marshal Responses request body, then apply the ChatGPT/Codex transform.
 	responsesBody, err := json.Marshal(responsesReq)
 	if err != nil {
@@ -268,7 +270,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			return nil, err
 		}
 		ensureCodexOAuthInstructionsField(reqBody)
-		if shouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
+		if compatCacheEnabled {
 			appendOpenAICompatClaudeCodeTodoGuardToRequestBody(reqBody)
 		}
 		if codexResult.NormalizedModel != "" {
@@ -279,8 +281,10 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		}
 		applyCodexAccountIdentityClientMetadataMap(reqBody, codexAccountIdentitySource(c, account), apiKeyID)
 		delete(reqBody, "prompt_cache_key")
-		if shouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
-			compatTurnState = s.getOpenAICompatSessionTurnState(ctx, c, account, promptCacheKey)
+		if compatCacheEnabled && promptCacheKey != "" && usesMessageBoundaryPromptCache(upstreamModel) {
+			// Keep the legacy bridge header-only. Current Codex models also get
+			// the same scoped key in the request as in the session header.
+			reqBody["prompt_cache_key"] = generateSessionUUID(isolateOpenAIUpstreamSessionID(apiKeyID, codexAccountIdentitySource(c, account), promptCacheKey))
 		}
 		// OAuth codex transform forces stream=true upstream, so always use
 		// the streaming response handler regardless of what the client asked.
@@ -343,6 +347,18 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	}
 	responsesBody = updatedBody
 	responsesReq.ServiceTier = normalizedOpenAIServiceTierValue(gjson.GetBytes(responsesBody, "service_tier").String())
+	// Opaque routing hints are specific to a model and its final configuration.
+	// Read the post-policy values so a tier/effort override cannot mix them.
+	var compatTurnState, turnStateKey string
+	if account.UsesOpenAICodexProtocol() && account.Platform != PlatformGrok && compatCacheEnabled && promptCacheKey != "" {
+		turnStateKey = promptCacheKey + "\x00messages:" + upstreamModel + ":" +
+			gjson.GetBytes(responsesBody, "reasoning.effort").String() + ":" + responsesReq.ServiceTier
+		compatTurnState = s.getOpenAICompatSessionTurnState(ctx, c, account, turnStateKey)
+	}
+	if compatTurnState != "" {
+		logFields = append(logFields, zap.Bool("compat_turn_state_attached", true))
+	}
+	logger.L().Debug("openai messages: model mapping applied", logFields...)
 	grokCacheIdentity := ""
 	if account.Platform == PlatformGrok {
 		grokIntentBody := responsesBody
@@ -518,9 +534,9 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		s.updateGrokUsageFromResponse(withGrokTeamRateLimitModel(ctx, upstreamModel), account, resp.Header, resp.StatusCode)
 	}
 
-	if account.UsesOpenAICodexProtocol() && promptCacheKey != "" {
+	if turnStateKey != "" {
 		if turnState := strings.TrimSpace(resp.Header.Get("x-codex-turn-state")); turnState != "" {
-			s.bindOpenAICompatSessionTurnState(ctx, c, account, promptCacheKey, turnState)
+			s.bindOpenAICompatSessionTurnState(ctx, c, account, turnStateKey, turnState)
 		}
 	}
 
