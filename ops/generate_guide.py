@@ -86,20 +86,19 @@ def render_catalog(models, details=None):
         groups.setdefault(family(model, details), []).append(model)
     output = []
     for label, entries in groups.items():
-        buttons = ''.join(
-            f'<button class="docs-model-id docs-copy btn btn-secondary" type="button" '
-            f'data-model-id="{escape(model)}" data-model-kind="{kind(model, details)}" '
-            f'data-model-label="{escape(details.get(model.lower(), {}).get("display_name", model))}" '
-            f'data-copy="{escape(model)}" aria-label="复制 {escape(model)}">'
-            f'{escape(details.get(model.lower(), {}).get("display_name", model))}</button>'
-            if model.lower() in details else
-            f'<button class="docs-model-id docs-copy btn btn-secondary" type="button" '
-            f'data-model-id="{escape(model)}" data-model-kind="{kind(model, details)}" '
-            f'data-copy="{escape(model)}" aria-label="复制 {escape(model)}">{escape(model)}</button>'
-            for model in entries
-        )
+        buttons = []
+        for model in entries:
+            detail = details.get(model.lower(), {})
+            display = detail.get('display_name') or model
+            attributes = f' data-model-label="{escape(display)}"' if display != model else ''
+            if model in MODEL_LIMITS and kind(model, details) == 'chat':
+                limit = min(MODEL_LIMITS[model][0], 872000) if model.startswith('gpt-') else MODEL_LIMITS[model][0]
+                attributes += f' data-model-context="{limit}"'
+            buttons.append(f'<button class="docs-model-id docs-copy btn btn-secondary" type="button" '
+                           f'data-model-id="{escape(model)}" data-model-kind="{kind(model, details)}"{attributes} '
+                           f'data-copy="{escape(model)}" aria-label="复制 {escape(model)}">{escape(display)}</button>')
         output.append(f'<div class="docs-model-group"><h3>{label}</h3>'
-                      f'<div class="docs-model-ids">{buttons}</div></div>')
+                      f'<div class="docs-model-ids">{"".join(buttons)}</div></div>')
     return '\n'.join(output)
 
 

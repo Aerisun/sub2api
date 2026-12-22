@@ -57,13 +57,14 @@ describe('UseKeyModal', () => {
       expect(content).toContain('https://aerisun.top/sub2api')
       expect(content).not.toContain('https://aerisun.top/sub2api/v1')
       if (client === 'codexCli') {
-        expect(content).toContain('model = "claude-sonnet-4-6"')
+        expect(content).not.toMatch(/^model\s*=/m)
+        expect(content).toContain('model_catalog_url = "https://aerisun.top/sub2api/backend-api/codex/models"')
       } else {
         const config = JSON.parse(content)
         expect(config.provider.composite.npm).toBe('@ai-sdk/openai-compatible')
         expect(config.provider.composite.models).toEqual(aerisunModels)
         expect(config.provider.composite.models['kimi-k3-free']).toBeUndefined()
-        for (const model of ['deepseek-v4.1-flash-1017', 'nemotron-3.5-lightning', 'nemotron-3-ultra']) {
+        for (const model of ['deepseek-v4.1-flash-1017', 'nemotron-3.5-lightning']) {
           const entry = config.provider.composite.models[model]
           expect(entry.reasoning).toBe(true)
           expect(entry.options.reasoningEffort).toBe('low')
@@ -71,10 +72,10 @@ describe('UseKeyModal', () => {
           expect(entry.variants.max.reasoningEffort).toBe('max')
           expect(config.provider.composite.models[`${model}-max`]).toBeUndefined()
         }
-        for (const retired of ['deepseek-v4.1-flash', 'qwen3.8-max', 'glm-5.2', 'glm-5.3', 'gemini-3.8-flash', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-neon-cc-format', 'kimi-k3', 'Nemotron-3.5']) {
+        for (const retired of ['deepseek-v4.1-flash', 'qwen3.8-max', 'glm-5.2', 'glm-5.3', 'gemini-3.8-flash', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-neon-cc-format', 'kimi-k3', 'Nemotron-3.5', 'nemotron-3-ultra', 'step-5-preview']) {
           expect(config.provider.composite.models[retired]).toBeUndefined()
         }
-        for (const model of ['deepseek-v4.1-flash-1017', 'qwen3.8-flash', 'glm-5.3-flash', 'step-5-preview', 'claude-sonnet-4-6']) {
+        for (const model of ['deepseek-v4.1-flash-1017', 'qwen3.8-flash', 'glm-5.3-flash', 'claude-sonnet-4-6']) {
           expect(config.provider.composite.models[model].modalities).toEqual({input: ['text', 'image'], output: ['text']})
         }
         for (const nonChat of ['nemotron-3.5-embed-8b', 'nemotron-3.5-rerank-8b', 'gpt-realtime-2.1', 'gpt-image-2']) {
@@ -98,14 +99,15 @@ describe('UseKeyModal', () => {
       } }
     })
     const settings = JSON.parse(wrapper.findAll('pre code').map(code => code.text()).find(text => text.includes('"$schema"'))!)
-    expect(settings.model).toBe('sub2api-anthropic-deepseek-v4.1-flash-1017')
+    expect(settings.model).toBeUndefined()
+    expect(settings.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('1000000')
     expect(Object.keys(settings.modelSettings)).toEqual(['sub2api-anthropic-deepseek-v4.1-flash-1017'])
     await wrapper.findAll('button').find(button => button.text().includes('keys.useKeyModal.cliTabs.opencode'))!.trigger('click')
     const cfg = JSON.parse(wrapper.find('pre code').text())
     expect(Object.keys(cfg.provider.composite.models)).toEqual(['deepseek-v4.1-flash-1017'])
   })
 
-  it('starts composite Claude with an available model in every shell', async () => {
+  it('enables composite Claude discovery and an explicit context in every shell', async () => {
     const wrapper = mount(UseKeyModal, {
       props: { show: true, apiKey: 'sk-site-test', baseUrl: 'https://aerisun.top/sub2api', platform: 'composite' },
       global: { stubs: {
@@ -119,14 +121,15 @@ describe('UseKeyModal', () => {
       expect(blocks[0]).toContain('claude --dangerously-skip-permissions')
       expect(blocks[0]).toContain('IS_SANDBOX')
       const settings = JSON.parse(blocks.find(content => content.includes('"$schema"'))!)
-      const defaultID = Object.keys(aerisunModels)[0]
-      for (const name of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) {
-        expect(settings.env[name]).toBe('sub2api-anthropic-' + defaultID)
-      }
-      for (const name of ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL']) {
-        expect(settings.env[name]).toBe(defaultID)
-      }
+      expect(settings.model).toBeUndefined()
+      expect(settings.env.ANTHROPIC_MODEL).toBe('')
+      expect(settings.env.ANTHROPIC_DEFAULT_MODEL).toBe('')
+      expect(settings.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBeUndefined()
+      expect(settings.env.CLAUDE_CODE_SUBAGENT_MODEL).toBe('inherit')
+      expect(settings.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE).toBe('1')
       expect(settings.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe('1')
+      expect(settings.env.CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS).toBe('8000')
+      expect(settings.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('200000')
       expect(settings.env.ANTHROPIC_CUSTOM_HEADERS).toBe('X-Sub2API-Model-Catalog: claude-code')
       expect(settings.env.ANTHROPIC_CUSTOM_MODEL_OPTION).toBe('')
       expect(settings.env.ANTHROPIC_API_KEY).toBe('')
@@ -135,9 +138,9 @@ describe('UseKeyModal', () => {
       expect(settings.autoCompactEnabled).toBe(true)
       expect(settings.autoCompactWindow).toBeUndefined()
       expect(settings.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('')
-      for (const model of ['deepseek-v4.1-flash-1017', 'nemotron-3.5-lightning', 'nemotron-3-ultra']) {
+      for (const model of ['deepseek-v4.1-flash-1017', 'nemotron-3.5-lightning', 'nemotron-3.5-super-vl']) {
         expect(settings.modelSettings['sub2api-anthropic-' + model]).toEqual({
-          effortLevel: 'low', maxEffortLevel: 'max', ...(model.startsWith('deepseek-') ? {autoCompactWindow: 1000000} : {})
+          effortLevel: 'low', maxEffortLevel: 'max', ...(model !== 'nemotron-3.5-lightning' ? {autoCompactWindow: 200000} : {})
         })
       }
       expect(settings.env.NO_PROXY.split(',')).toContain('aerisun.top')
@@ -152,6 +155,7 @@ describe('UseKeyModal', () => {
       expect(environment.ANTHROPIC_AUTH_TOKEN).toBe(settings.env.ANTHROPIC_AUTH_TOKEN)
       expect(environment.ANTHROPIC_BASE_URL).toBe(settings.env.ANTHROPIC_BASE_URL)
       expect(environment.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe('1')
+      expect(environment.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe(settings.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS)
       expect(environment.ANTHROPIC_CUSTOM_HEADERS).toBe(settings.env.ANTHROPIC_CUSTOM_HEADERS)
       const installer = blocks.find(content => content.includes('--install'))!
       expect(installer).toContain('https://aerisun.top/sub2api/client-streaming/claude-stream-wrapper.cjs')
@@ -159,6 +163,27 @@ describe('UseKeyModal', () => {
       expect(installer).not.toContain('sk-site-test')
       expect(wrapper.text()).toContain('启用 VS Code 流式显示')
     }
+  })
+
+  it('uses the GPT context for a composite key scoped to GPT and embedding', () => {
+    const wrapper = mount(UseKeyModal, {
+      props: {
+        show: true, apiKey: 'sk-test', baseUrl: 'https://aerisun.top/sub2api', platform: 'composite',
+        allowedModels: ['gpt-6.3-astra', 'qwen3.7-text-embedding']
+      },
+      global: { stubs: {
+        BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        Icon: { template: '<span />' }
+      } }
+    })
+    const blocks = wrapper.findAll('pre code').map(code => code.text())
+    const settings = JSON.parse(blocks.find(content => content.includes('"$schema"'))!)
+    expect(settings.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('872000')
+    expect(settings.modelSettings['sub2api-anthropic-gpt-6.3-astra'].autoCompactWindow).toBe(872000)
+    const extension = JSON.parse(blocks.find(content => content.includes('"claudeCode.environmentVariables"'))!)
+    expect(extension['claudeCode.environmentVariables']).toContainEqual({
+      name: 'CLAUDE_CODE_MAX_CONTEXT_TOKENS', value: '872000'
+    })
   })
 
   it('omits the attribution override from every standard Claude Code setup form', async () => {
@@ -939,7 +964,8 @@ describe('UseKeyModal', () => {
     expect(unixConfig).not.toContain('model_catalog_json')
     expect(unixConfig).toContain('model_catalog_url = "https://example.com/backend-api/codex/models"')
     expect(unixConfig).toContain('[features]\napi_key_model_discovery = true')
-    expect(unixConfig).toContain('env_key = "SUB2API_API_KEY"')
+    expect(unixConfig).toContain('experimental_bearer_token = "sk-composite-test"')
+    expect(unixConfig).not.toContain('env_key = ')
 
     await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
     await flushPromises()
@@ -956,9 +982,7 @@ describe('UseKeyModal', () => {
     const loadedUnixConfig = wrapper.findAll('pre code')
       .map((code) => code.text())
       .find((content) => content.includes('[model_providers.sub2api]'))
-    expect(loadedUnixConfig).toContain('model = "claude-opus-4-8"')
-    expect(loadedUnixConfig).toContain('review_model = "claude-opus-4-8"')
-    expect(loadedUnixConfig).not.toContain('model = "gpt-5.5"')
+    expect(loadedUnixConfig).toBe(unixConfig)
 
     const downloadButton = wrapper.findAll('button').find((button) =>
       button.text().includes('keys.useKeyModal.codexModelCatalog.download')
@@ -1023,8 +1047,7 @@ describe('UseKeyModal', () => {
     }
   )
 
-  // Scenario: the platform-preferred model remains selected when the downloaded catalog contains it.
-  it('keeps the preferred Composite default when it exists in the catalog', async () => {
+  it('leaves the Composite model choice to Codex when models are discovered', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
@@ -1066,8 +1089,7 @@ describe('UseKeyModal', () => {
     const config = wrapper.findAll('pre code')
       .map((code) => code.text())
       .find((content) => content.includes('[model_providers.sub2api]'))
-    expect(config).toContain('model = "claude-sonnet-4-6"')
-    expect(config).toContain('review_model = "claude-sonnet-4-6"')
+    expect(config).not.toMatch(/^(model|review_model)\s*=/m)
   })
 
   it('derives OpenAI Codex reasoning effort from the selected catalog descriptor', async () => {

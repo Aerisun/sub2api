@@ -299,16 +299,20 @@ interface FileConfig {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
-const compositeModels = computed(() => {
+function groupAllowsModel(id: string) {
   const group = props.modelAllowlist
+  return !group?.enabled || group.models.some(value => {
+    const rule = value.toLowerCase()
+    return rule.endsWith('*') ? id.startsWith(rule.slice(0, -1)) : id === rule
+  })
+}
+
+const compositeModels = computed(() => {
   const allowed = props.allowedModels?.map(id => id.toLowerCase())
   return Object.fromEntries(Object.entries(aerisunModels).filter(([name]) => {
     const id = name.toLowerCase()
     if (allowed?.length && !allowed.includes(id)) return false
-    return !group?.enabled || group.models.some(value => {
-      const rule = value.toLowerCase()
-      return rule.endsWith('*') ? id.startsWith(rule.slice(0, -1)) : id === rule
-    })
+    return groupAllowsModel(id)
   }))
 })
 const compositeDefaultModel = computed(() => Object.keys(compositeModels.value)[0] || '')
@@ -835,10 +839,19 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
 
   const models = compositeModels.value
   const aliasPrefix = 'sub2api-anthropic-'
-  const publicModels = props.allowedModels?.length ? props.allowedModels : props.modelAllowlist?.models
+  const groupModels = props.modelAllowlist?.enabled ? props.modelAllowlist.models : undefined
+  const publicModels = props.allowedModels?.length ? props.allowedModels : groupModels
   const publicModelID = (model: string) => publicModels?.find(id => id.toLowerCase() === model) ?? model
-  const defaultModel = publicModelID(compositeDefaultModel.value)
-  const discoveredDefault = defaultModel ? aliasPrefix + defaultModel : ''
+  const defaultGatewayContext = 200000
+  const contextModels = (publicModels?.length ? publicModels : Object.keys(models))
+    .map(id => id.toLowerCase())
+    .filter(id => groupAllowsModel(id) && !/^(gpt-image-|gpt-realtime-|image_|web_search$)|embed|rerank/.test(id))
+  const contextWindows = contextModels.map(id => {
+    const entry = models[id]
+    if (!entry || !('limit' in entry)) return defaultGatewayContext
+    return id.startsWith('gpt-') ? Math.min(entry.limit.context, 872000) : entry.limit.context
+  })
+  const gatewayContext = contextWindows.length ? Math.min(...contextWindows) : defaultGatewayContext
   const discoverySetting = { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' }
   const supportsEffort = (model: string) => {
     const entry = models[model]
@@ -846,13 +859,12 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
   }
   const modelEnvironment = props.platform === 'composite' ? {
     ...discoverySetting,
-    ANTHROPIC_MODEL: discoveredDefault,
-    ANTHROPIC_DEFAULT_MODEL: discoveredDefault,
-    ANTHROPIC_DEFAULT_OPUS_MODEL: defaultModel,
-    ANTHROPIC_DEFAULT_SONNET_MODEL: defaultModel,
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: defaultModel,
-    ANTHROPIC_DEFAULT_FABLE_MODEL: defaultModel,
-    CLAUDE_CODE_SUBAGENT_MODEL: discoveredDefault,
+    CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: '8000',
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(gatewayContext),
+    ANTHROPIC_MODEL: '',
+    ANTHROPIC_DEFAULT_MODEL: '',
+    CLAUDE_CODE_SUBAGENT_MODEL: 'inherit',
+    CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1',
     ANTHROPIC_CUSTOM_MODEL_OPTION: '',
     DISABLE_AUTO_COMPACT: '',
     DISABLE_COMPACT: '',
@@ -893,11 +905,10 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
     $schema: 'https://json.schemastore.org/claude-code-settings.json',
     env: environment,
     ...(props.platform === 'composite' ? {
-      model: discoveredDefault,
       autoCompactEnabled: true,
       availableModels: [aliasPrefix.slice(0, -1)],
       modelSettings: Object.fromEntries(Object.entries(models).map(([model, entry]) => [aliasPrefix + publicModelID(model), {
-        ...('limit' in entry ? { autoCompactWindow: Math.min(1000000, entry.limit.context) } : {}),
+        ...('limit' in entry ? { autoCompactWindow: Math.min(gatewayContext, entry.limit.context) } : {}),
         ...(supportsEffort(model) ? { effortLevel: 'low', maxEffortLevel: 'max' } : {})
       }])),
       modelPicker: {
@@ -1321,6 +1332,26 @@ function generateRoutedCodexFiles(
 ): FileConfig[] {
   const isWindows = activeTab.value === 'windows'
   const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
+  if (platform === 'composite') {
+    return [{
+      path: joinConfigPath(configDir, 'config.toml', isWindows),
+      content: `model_provider = "sub2api"
+disable_response_storage = true
+
+[features]
+api_key_model_discovery = true
+
+[model_providers.sub2api]
+name = "Sub2API Composite"
+base_url = ${JSON.stringify(baseUrl)}
+model_catalog_url = ${JSON.stringify(baseUrl + '/backend-api/codex/models')}
+experimental_bearer_token = ${JSON.stringify(apiKey)}
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false`,
+      hint: t('keys.useKeyModal.composite.codexConfigTomlHint')
+    }]
+  }
   const preferredModels: Partial<Record<GroupPlatform, string>> = {
     openai: 'gpt-5.5',
     anthropic: 'claude-sonnet-4-6',
@@ -1331,12 +1362,11 @@ function generateRoutedCodexFiles(
     zhipu: 'glm-4.7',
     deepseek: 'deepseek-v4-pro',
     minimax: 'MiniMax-M3',
-    opencode_go: 'kimi-k3',
-    composite: 'claude-sonnet-4-6' in compositeModels.value ? 'claude-sonnet-4-6' : compositeDefaultModel.value
+    opencode_go: 'kimi-k3'
   }
   const preferredModel = preferredModels[platform] || ''
   const model = selectCodexCatalogModel(preferredModel)
-  const labels: Record<GroupPlatform, string> = {
+  const labels: Record<Exclude<GroupPlatform, 'composite'>, string> = {
     anthropic: 'Anthropic',
     openai: 'OpenAI',
     gemini: 'Gemini',
@@ -1346,8 +1376,7 @@ function generateRoutedCodexFiles(
     zhipu: 'Zhipu',
     deepseek: 'DeepSeek',
     minimax: 'MiniMax',
-    opencode_go: 'OpenCode',
-    composite: 'Composite'
+    opencode_go: 'OpenCode'
   }
   const label = labels[platform]
   const envContent = isWindows
@@ -1363,7 +1392,7 @@ disable_response_storage = true
 [model_providers.sub2api]
 name = "Sub2API ${label}"
 base_url = "${baseUrl}"
-model_catalog_url = "${baseUrl}${platform === 'composite' ? '/backend-api/codex/models' : '/models'}"
+model_catalog_url = "${baseUrl}/models"
 env_key = "SUB2API_API_KEY"
 wire_api = "responses"
 requires_openai_auth = false
@@ -1378,7 +1407,7 @@ api_key_model_discovery = true`
       path: joinConfigPath(configDir, 'config.toml', isWindows),
       content: configContent,
       hint: t(
-        platform === 'deepseek' || platform === 'minimax' || platform === 'composite'
+        platform === 'deepseek' || platform === 'minimax'
           ? `keys.useKeyModal.${platform}.codexConfigTomlHint`
           : 'keys.useKeyModal.routedCodex.configTomlHint'
       )
