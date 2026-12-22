@@ -22,6 +22,7 @@
     <MonitorDetailDialog
       :show="showDetail"
       :monitor-id="detailTarget?.id ?? null"
+      :monitor="detailTarget"
       :title="detailTitle"
       @close="closeDetail"
     />

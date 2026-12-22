@@ -17,7 +17,8 @@
           </div>
           <div class="h-6 w-16 rounded-full bg-gray-200 dark:bg-dark-700"></div>
         </div>
-        <div class="mt-5 grid grid-cols-2 gap-2">
+        <div class="mt-5 grid grid-cols-3 gap-2">
+          <div class="h-16 rounded-xl bg-gray-100 dark:bg-dark-900/40"></div>
           <div class="h-16 rounded-xl bg-gray-100 dark:bg-dark-900/40"></div>
           <div class="h-16 rounded-xl bg-gray-100 dark:bg-dark-900/40"></div>
         </div>

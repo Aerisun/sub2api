@@ -23,6 +23,9 @@
           >
             {{ brand.label }}
           </span>
+          <span v-if="item.group_name && item.group_name !== '大一统'" class="truncate text-xs text-gray-500 dark:text-gray-400">
+            {{ item.group_name }}
+          </span>
           <!-- 纯配额模式主模型是占位符 "quota"，展示层替换为本地化「配额」标签 -->
           <span v-if="item.name !== item.primary_model" class="font-mono text-xs truncate text-gray-500 dark:text-gray-400">
             {{ formatMonitorModel(item.primary_model) }}
@@ -47,7 +50,9 @@
       :secondary-label="t('monitorCommon.endpointPing')"
       :secondary-value="formatLatency(item.primary_ping_latency_ms)"
       secondary-unit="ms"
-    />
+    >
+      <MonitorCacheStatus v-if="item.primary_model !== 'quota'" :item="item" />
+    </MonitorMetricPair>
 
     <!-- 配额模式：最新用量/余额快照（服务端已按系统开关剥离，此处 flag 为纵深防御） -->
     <MonitorQuotaView v-if="quotaVisible" :snapshot="item.latest_quota" class="mt-2" />
@@ -82,6 +87,7 @@ import { isChannelMonitorQuotaVisible } from '@/utils/featureFlags'
 import { modelBrand } from '@/utils/modelBrand'
 import ProviderIcon from './ProviderIcon.vue'
 import MonitorMetricPair from './MonitorMetricPair.vue'
+import MonitorCacheStatus from './MonitorCacheStatus.vue'
 import MonitorAvailabilityRow from './MonitorAvailabilityRow.vue'
 import MonitorTimeline from './MonitorTimeline.vue'
 import MonitorQuotaView from '@/components/common/MonitorQuotaView.vue'

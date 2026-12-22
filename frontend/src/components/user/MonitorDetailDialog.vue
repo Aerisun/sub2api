@@ -5,6 +5,7 @@
     width="wide"
     @close="$emit('close')"
   >
+    <MonitorCacheStatus v-if="monitor && monitor.primary_model !== 'quota'" :item="monitor" detail class="mb-5" />
     <div v-if="loading" class="py-8 text-center text-sm text-gray-500">
       {{ t('common.loading') }}
     </div>
@@ -67,13 +68,16 @@ import { extractApiErrorMessage } from '@/utils/apiError'
 import {
   status as fetchChannelMonitorDetail,
   type UserMonitorDetail,
+  type UserMonitorView,
 } from '@/api/channelMonitor'
+import MonitorCacheStatus from './monitor/MonitorCacheStatus.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 
 const props = defineProps<{
   show: boolean
   monitorId: number | null
+  monitor?: UserMonitorView | null
   title: string
 }>()
 

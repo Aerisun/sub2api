@@ -557,6 +557,12 @@ export default {
     embeddingLatency: 'Embedding Latency',
     rerankLatency: 'Rerank Latency',
     endpointPing: 'Endpoint PING',
+    cache: {
+      codex: 'Codex cache', claude: 'Claude cache', retrieval: 'Result cache',
+      claude_code: 'Claude Code CLI', claude_vscode: 'Claude Code · VS Code extension',
+      hit: 'Hit', miss: 'Miss', error: 'Probe failed', pending: 'Pending',
+      read: '{count} tokens read', cadence: 'Cache checks run every 6 hours and do not affect latency or uptime.',
+    },
     history60pts: 'HISTORY ({n} PTS)',
     nextUpdateIn: 'NEXT UPDATE IN {n}s',
     past: 'PAST',

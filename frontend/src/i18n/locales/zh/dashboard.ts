@@ -562,6 +562,12 @@ export default {
     embeddingLatency: '向量延迟',
     rerankLatency: '重排延迟',
     endpointPing: '端点 PING',
+    cache: {
+      codex: 'Codex 缓存', claude: 'Claude 缓存', retrieval: '结果缓存',
+      claude_code: 'Claude Code 命令行', claude_vscode: 'Claude Code · VS Code 扩展',
+      hit: '命中', miss: '未命中', error: '探测失败', pending: '待检测',
+      read: '读取 {count} tokens', cadence: '缓存每 6 小时单独检测一次，不计入对话延迟和可用率。',
+    },
     history60pts: '近 {n} 次记录',
     nextUpdateIn: '{n}s 后刷新',
     past: 'PAST',
