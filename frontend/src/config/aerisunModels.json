@@ -566,6 +566,49 @@
       ]
     }
   },
+  "deepseek-v4.1-flash-1214": {
+    "name": "deepseek-v4.1-flash-1214",
+    "limit": {
+      "context": 1000000,
+      "output": 384000
+    },
+    "reasoning": true,
+    "options": {
+      "reasoningEffort": "low"
+    },
+    "variants": {
+      "auto": {
+        "reasoningEffort": "auto"
+      },
+      "low": {
+        "reasoningEffort": "low"
+      },
+      "medium": {
+        "reasoningEffort": "medium"
+      },
+      "high": {
+        "reasoningEffort": "high"
+      },
+      "xhigh": {
+        "reasoningEffort": "xhigh"
+      },
+      "max": {
+        "reasoningEffort": "max"
+      },
+      "off": {
+        "reasoningEffort": "none"
+      }
+    },
+    "modalities": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
+  },
   "qwen3.8-flash": {
     "name": "qwen3.8-flash",
     "limit": {

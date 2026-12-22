@@ -448,7 +448,7 @@ func TestBuildCodexModelsManifestUsesPickerOrderAndNames(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(body, &manifest))
 	require.Len(t, manifest.Models, len(ids))
-	names := []string{"GPT-6.3 Astra", "GPT-6.2 Sol", "GPT-6.2 Astra", "DeepSeek V4.1 Flash"}
+	names := []string{"GPT-6.3 Astra", "GPT-6.2 Sol", "GPT-6.2 Astra", "DeepSeek V4.1 Flash 1017"}
 	for i, model := range manifest.Models {
 		require.Equal(t, ids[i], model.Slug)
 		require.Equal(t, names[i], model.DisplayName)

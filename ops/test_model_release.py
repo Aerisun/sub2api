@@ -116,3 +116,42 @@ class ModelReleaseTests(unittest.TestCase):
         self.assertEqual(examples.count('"model": "test-rerank"'), 2)
         self.assertIn("model = 'test-embedding'", examples)
         self.assertIn("model = 'test-rerank'", examples)
+
+    def test_scoped_accounts_share_public_id_and_recase_existing_routes(self):
+        old = 'Existing-Model'
+        model = 'new-model'
+        price = {'input_price': 1e-6, 'output_price': 2e-6}
+        group_ids = (9, 103)
+        account_ids = (11, 12)
+        before = {
+            'groups': [
+                {'id': gid, 'platform': 'composite', 'model_allowlist': {'enabled': True, 'models': [old]},
+                 'model_pricing': [{**price, 'models': [old]}], 'model_routing_enabled': True,
+                 'model_routing': {old: [ident]}} for gid, ident in zip(group_ids, account_ids)
+            ],
+            'accounts': [{'id': ident, 'platform': 'openai', 'status': 'active', 'schedulable': True,
+                          'model_mapping': {old: 'provider/Existing'}, 'extra': {}} for ident in account_ids],
+            'composite_model_routes': [{'id': 10, 'group_id': 9, 'public_model': old, 'upstream_model': old,
+                                        'target_platform': 'openai', 'endpoint': 'any', 'enabled': True}],
+            'channel_monitors': [],
+            'api_keys': [{'id': 8, 'group_id': 103, 'status': 'active', 'allowed_models': [old]}],
+        }
+        spec = {'canonical_ids': [old.lower()], 'publish': [
+            {'id': model, 'group_ids': [gid], 'account_id': account,
+             'upstream_model': f'provider-{account}/New', 'pricing': price, 'monitor': False}
+            for gid, account in zip(group_ids, account_ids)
+        ]}
+        with (
+            patch.object(model_release, 'snapshot', return_value=before),
+            patch.object(model_release, 'sql', return_value='1'),
+        ):
+            _, after, routes, _ = model_release.configuration(spec, {})
+        self.assertEqual(routes, [(gid, model, 'openai', 'any') for gid in group_ids])
+        for group, account, ident in zip(after['groups'], after['accounts'], account_ids):
+            self.assertEqual(group['model_allowlist']['models'], [old.lower(), model])
+            self.assertEqual(group['model_routing'], {old.lower(): [ident], model: [ident]})
+            self.assertEqual(account['model_mapping'], {old.lower(): 'provider/Existing', model: f'provider-{ident}/New'})
+        self.assertEqual(after['api_keys'][0]['allowed_models'], [old.lower()])
+        self.assertTrue(after['composite_model_routes'][0]['enabled'])
+        self.assertEqual(after['composite_model_routes'][0]['public_model'], old.lower())
+        self.assertEqual(after['new_monitors'], [])

@@ -53,13 +53,13 @@ def exact_routes():
                 "deleted_at IS NULL AND match_type='exact'")
 
 
-def snapshot(retired, extra_accounts, route_accounts, replacing, monitored):
-    names = ','.join(map(literal, retired)) or 'NULL'
-    mapping_names = ','.join(map(literal, retired | replacing)) or 'NULL'
-    monitor_names = ','.join(map(literal, retired | monitored)) or 'NULL'
+def snapshot(retired, extra_accounts, route_accounts, replacing, monitored, canonical_ids):
+    names = ','.join(map(literal, retired | canonical_ids)) or 'NULL'
+    mapping_names = ','.join(map(literal, retired | replacing | canonical_ids)) or 'NULL'
+    monitor_names = ','.join(map(literal, retired | monitored | canonical_ids)) or 'NULL'
     account_ids = ','.join(map(str, extra_accounts | route_accounts)) or 'NULL'
     return {
-        'groups': rows('groups', 'id, status, platform, model_allowlist, model_pricing',
+        'groups': rows('groups', 'id, status, platform, model_allowlist, model_pricing, model_routing, model_routing_enabled',
                        "deleted_at IS NULL AND status='active'"),
         'accounts': rows('accounts',
             "id, platform, status, schedulable, credentials->'model_mapping' AS model_mapping, extra",
@@ -83,6 +83,16 @@ def update_model_names(models, retired, renames):
                               if name.lower() in renames or name.lower() not in retired))
 
 
+def recase_model_keys(entries, canonical):
+    updated = {}
+    for key, value in entries.items():
+        name = canonical.get(key.lower(), key)
+        if name in updated and updated[name] != value:
+            raise ValueError(f'Conflicting entries for {name}')
+        updated[name] = value
+    return updated
+
+
 def configuration(spec, site):
     retired = {value.lower() for value in spec.get('retire', [])}
     public = [(item, True) for item in spec.get('publish', [])]
@@ -94,18 +104,22 @@ def configuration(spec, site):
     if len(renames) != len(rename_pairs):
         raise ValueError('Each model may only be renamed once per release')
     retired.update(renames)
-    if any(not MODEL_ID.fullmatch(name) for name in retired | set(names)):
+    canonical = {name.lower(): name for name in spec.get('canonical_ids', [])}
+    if any(not MODEL_ID.fullmatch(name) for name in retired | set(names) | set(canonical.values())):
         raise ValueError('Invalid model ID')
-    if len(names) != len({name.lower() for name in names}) or retired & {name.lower() for name in names}:
-        raise ValueError('Model IDs in a release must be unique')
+    published = {name.lower() for name in names}
+    if (retired | canonical.keys()) & published or retired & canonical.keys():
+        raise ValueError('Disjoint IDs are required for publication, removal and case normalization')
     extra_accounts = {int(ident): extra for ident, extra in spec.get('account_extras', {}).items()}
     route_accounts = {item['account_id'] for item, _ in changes}
     if any(type(ident) is not int or ident <= 0 for ident in route_accounts | extra_accounts.keys()):
         raise ValueError('Account IDs must be positive integers')
     replacing = {item['id'].lower(): item['account_id'] for item, _ in changes if item.get('replace') is True}
+    if any(sum(name.lower() == model for name in names) > 1 for model in replacing):
+        raise ValueError('A global replacement needs one account for each model ID')
     monitored = {item['id'].lower() for item, _ in public}
     monitored |= {item['monitor_from'].lower() for item, _ in public if item.get('monitor_from')}
-    before = snapshot(retired, set(extra_accounts), route_accounts, set(replacing), monitored)
+    before = snapshot(retired, set(extra_accounts), route_accounts, set(replacing), monitored, set(canonical))
     current = copy.deepcopy(before)
     groups = current['groups']
     prior_pricing = {group['id']: group['model_pricing'] or [] for group in before['groups']}
@@ -113,20 +127,22 @@ def configuration(spec, site):
     for group in groups:
         if group['model_allowlist'] is not None:
             model_list = group['model_allowlist'].get('models') or []
-            group['model_allowlist']['models'] = [name for name in model_list if name.lower() not in retired]
+            group['model_allowlist']['models'] = update_model_names(model_list, retired, canonical)
             if 'model_details' in group['model_allowlist']:
                 details = group['model_allowlist']['model_details']
                 group['model_allowlist']['model_details'] = {name: detail for name, detail in details.items()
                                                               if name.lower() not in retired}
         prices = group['model_pricing'] or []
         for price in prices:
-            price['models'] = [name for name in price['models'] if name.lower() not in retired]
+            price['models'] = update_model_names(price['models'], retired, canonical)
         group['model_pricing'] = [price for price in prices if price['models']]
+        if group.get('model_routing'):
+            group['model_routing'] = recase_model_keys(group['model_routing'], canonical)
     for account in accounts.values():
         mapping = account['model_mapping'] or {}
-        account['model_mapping'] = {name: dest for name, dest in mapping.items()
+        account['model_mapping'] = recase_model_keys({name: dest for name, dest in mapping.items()
                                     if name.lower() not in retired and dest.lower() not in retired
-                                    and replacing.get(name.lower(), account['id']) == account['id']}
+                                    and replacing.get(name.lower(), account['id']) == account['id']}, canonical)
         metadata = (account['extra'] or {}).get('upstream_model_metadata', {}).get('models', {})
         for model in list(metadata):
             if model.lower() in retired or replacing.get(model.lower(), account['id']) != account['id']:
@@ -136,21 +152,31 @@ def configuration(spec, site):
     for route in current['composite_model_routes']:
         if {route['public_model'].lower(), route['upstream_model'].lower()} & retired:
             route['enabled'] = False
+        for field in ('public_model', 'upstream_model'):
+            route[field] = canonical.get(route[field].lower(), route[field])
     for monitor in current['channel_monitors']:
         primary = monitor['primary_model'].lower()
         if primary in renames:
             monitor.update(primary_model=renames[primary], last_checked_at=None)
         elif primary in retired:
             monitor['enabled'] = False
+        elif primary in canonical:
+            monitor['primary_model'] = canonical[primary]
         if monitor['enabled'] and 'extra_models' in monitor:
-            monitor['extra_models'] = [name for name in update_model_names(monitor['extra_models'], retired, renames)
+            monitor['extra_models'] = [name for name in update_model_names(monitor['extra_models'], retired, renames | canonical)
                                        if name.lower() != monitor['primary_model'].lower()]
 
     routes, memberships = [], set()
     rename_groups = {}
+    claimed_groups = set()
     current['new_monitors'] = []
     for item, publish in changes:
         name, upstream, ident = item['id'], item['upstream_model'], item['account_id']
+        scope = item.get('group_ids')
+        if scope is not None:
+            if (not isinstance(scope, list) or not scope or any(type(gid) is not int for gid in scope)
+                    or set(scope) - {group['id'] for group in groups}):
+                raise ValueError(f'{name} requires valid active group IDs')
         renamed_from = item.get('rename_from', '').lower() if publish else ''
         if not MODEL_ID.fullmatch(upstream) or upstream.lower() in retired:
             raise ValueError(f'Invalid upstream model for {name}')
@@ -170,13 +196,21 @@ def configuration(spec, site):
             extra = account['extra'] = account['extra'] or {}
             metadata = extra.setdefault('upstream_model_metadata', {'source': 'operator', 'models': {}})
             metadata['models'][name] = {**item['metadata'], 'id': name}
+            if upstream != name:
+                metadata['models'].setdefault(upstream, {**item['metadata'], 'id': upstream})
         published_groups = []
         for group in groups:
             gid, platform = group['id'], account['platform']
+            if scope is not None and gid not in scope:
+                continue
             prefixes = site.get('model_publication_exclusions', {}).get(str(gid), [])
             if group['platform'] not in ('composite', platform) or (publish and any(
                     name.lower().startswith(prefix.lower()) for prefix in prefixes)):
                 continue
+            claim = (gid, name.lower())
+            if claim in claimed_groups:
+                raise ValueError(f'{name} is assigned twice in group {gid}')
+            claimed_groups.add(claim)
             published_groups.append(gid)
             if publish:
                 allowlist = group['model_allowlist']
@@ -196,6 +230,10 @@ def configuration(spec, site):
                                for field in ('input_price', 'output_price')):
                         raise ValueError(f'{name} requires input/output prices per token')
                     records.append({'platform': platform, **pricing, 'models': [name]})
+                if scope is not None and group.get('model_routing_enabled'):
+                    if group['model_routing'] is None:
+                        group['model_routing'] = {}
+                    group['model_routing'][name] = [ident]
             if group['platform'] == 'composite':
                 matching = [route for route in current['composite_model_routes']
                             if route['group_id'] == gid and route['public_model'] == name]
@@ -221,12 +259,12 @@ def configuration(spec, site):
             monitor.update(enabled=True, primary_model=name,
                            name=item.get('metadata', {}).get('display_name', name), last_checked_at=None,
                            body_override=item.get('probe_body', {'max_tokens': 256}))
-        elif publish:
+        elif publish and item.get('monitor') is not False:
             configure_monitor(item, detail, account, endpoint, site, before, current)
     for key in current['api_keys']:
         gid = key.get('group_id')
         permitted = {old: new for old, new in renames.items() if gid is None or gid in rename_groups[old]}
-        models = update_model_names(key['allowed_models'], retired, permitted)
+        models = update_model_names(key['allowed_models'], retired, permitted | canonical)
         if models:
             key['allowed_models'] = models
         else:
@@ -282,8 +320,8 @@ def configure_monitor(item, detail, account, endpoint, site, before, after):
 def migration(before, after, routes, memberships, *, rollback=False):
     delimiter = f'$release_{uuid4().hex}$'
     columns = {
-        'groups': {'model_allowlist': '::jsonb', 'model_pricing': '::jsonb'},
-        'composite_model_routes': {'enabled': '::boolean', 'upstream_model': '', 'target_platform': ''},
+        'groups': {'model_allowlist': '::jsonb', 'model_pricing': '::jsonb', 'model_routing': '::jsonb'},
+        'composite_model_routes': {'enabled': '::boolean', 'public_model': '', 'upstream_model': '', 'target_platform': ''},
         'channel_monitors': {'primary_model': '', 'extra_models': '::jsonb', 'name': '', 'enabled': '::boolean',
                              'last_checked_at': '::timestamptz', 'body_override': '::jsonb',
                              'body_override_mode': '', 'api_mode': '', 'interval_seconds': '::integer',
@@ -297,10 +335,10 @@ def migration(before, after, routes, memberships, *, rollback=False):
     yield f"DO {delimiter} BEGIN"
     for table, fields in columns.items():
         for old, new in zip(before[table], after[table], strict=True):
-            changes = [col for col in fields if old[col] != new[col]]
+            changes = [col for col in fields if old.get(col) != new.get(col)]
             if not changes:
                 continue
-            where = ' AND '.join(f'{col} IS NOT DISTINCT FROM {literal(old[col], kind)}'
+            where = ' AND '.join(f'{col} IS NOT DISTINCT FROM {literal(old.get(col), kind)}'
                                  for col, kind in fields.items() if col != 'last_checked_at')
             setters = ', '.join(f'{col}={literal(new[col], fields[col])}' for col in changes)
             yield f"UPDATE {table} SET {setters}, updated_at=now() WHERE id={old['id']} AND {where};"

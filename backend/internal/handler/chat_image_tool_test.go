@@ -139,7 +139,7 @@ func TestChatNativeBrowserImagesSkipRecognitionAndRetainBatchSupport(t *testing.
 	defer upstream.Close()
 	h := &ChatHistoryHandler{baseURL: upstream.URL, toolURL: upstream.URL, client: upstream.Client()}
 	for i, model := range []string{"glm-5.3-flash", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra",
-		"deepseek-v4.1-flash-1017", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5",
+		"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5",
 		"claude-fable-5-2", "minimax-m3.1-flash", "gemini-4-neon", "gemini-4-neon-cc-format"} {
 		out := make(chan chatDelta, 8)
 		item := chatRecord{Model: model, Messages: []chatMessage{

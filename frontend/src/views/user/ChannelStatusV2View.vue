@@ -118,13 +118,6 @@
             :options="platformOptions"
           />
           <FilterMultiSelect
-            v-model="selectedGroupIds"
-            compact
-            :label="t('channelMonitorV2.filters.group')"
-            :all-label="t('channelMonitorV2.filters.allGroups')"
-            :options="groupOptions"
-          />
-          <FilterMultiSelect
             v-model="filter.models"
             compact
             :label="t('channelMonitorV2.filters.model')"
@@ -475,6 +468,7 @@ import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { isChannelMonitorThroughputHidden, isChannelMonitorUserRankingHidden } from '@/utils/featureFlags'
 import * as api from '@/api/channelMonitorV2'
+import { PUBLIC_PRICING_GROUP_ID } from '@/api/modelPlaza'
 import type {
   HealthState,
   MonitorDimensions,
@@ -548,7 +542,7 @@ const healthModeOptions = computed(() => [
 const filter = ref<MonitorFilter>({
   range: parseRange(route.query.range),
   platforms: csv(route.query.platform),
-  groupIds: csv(route.query.group).map(Number).filter(Boolean),
+  groupIds: [PUBLIC_PRICING_GROUP_ID],
   models: csv(route.query.model),
 })
 const activeTab = ref<Tab>(parseTab(route.query.tab, showUserRanking.value))
@@ -570,10 +564,9 @@ let sequence = 0
 let autoRefreshTimer: number | null = null
 
 const hasDimensionFilter = computed(
-  () => filter.value.platforms.length + filter.value.groupIds.length + filter.value.models.length > 0
+  () => filter.value.platforms.length + filter.value.models.length > 0
 )
-// Full platform catalog (never pruned). Groups/models cascade by selected platforms
-// so choosing a platform narrows the other pickers without collapsing platforms.
+// Choosing a platform narrows the model picker while keeping the platform list.
 const platformOptions = computed(() =>
   (dimensions.value.platforms || []).map((item) => ({
     value: item.value,
@@ -581,19 +574,6 @@ const platformOptions = computed(() =>
   }))
 )
 const selectedPlatforms = computed(() => new Set(filter.value.platforms))
-const groupOptions = computed(() =>
-  (dimensions.value.groups || [])
-    .filter(
-      (item) =>
-        selectedPlatforms.value.size === 0 ||
-        !item.platform ||
-        selectedPlatforms.value.has(item.platform),
-    )
-    .map((item) => ({
-      value: String(item.id),
-      label: item.platform ? `${item.platform} / ${item.name || `#${item.id}`}` : item.name || `#${item.id}`,
-    }))
-)
 const modelOptions = computed(() =>
   (dimensions.value.models || [])
     .filter(
@@ -610,24 +590,11 @@ const modelOptions = computed(() =>
           : item.label,
     }))
 )
-const selectedGroupIds = computed({
-  get: () => filter.value.groupIds.map(String),
-  set: (value: string[]) => {
-    filter.value.groupIds = value.map(Number).filter((id) => Number.isInteger(id) && id > 0)
-  },
-})
-// Soft-prune group/model selections that fall outside the platform cascade.
+// Drop model selections that fall outside the platform cascade.
 // Do NOT wipe when options are temporarily empty (loading); only drop invalid ids.
 watch(
-  [groupOptions, modelOptions],
+  modelOptions,
   () => {
-    if (groupOptions.value.length > 0) {
-      const allowed = new Set(groupOptions.value.map((item) => item.value))
-      const next = filter.value.groupIds.filter((id) => allowed.has(String(id)))
-      if (next.length !== filter.value.groupIds.length) {
-        filter.value.groupIds = next
-      }
-    }
     if (modelOptions.value.length > 0) {
       const allowed = new Set(modelOptions.value.map((item) => item.value))
       const next = filter.value.models.filter((model) => allowed.has(model))
@@ -694,7 +661,6 @@ function syncQuery() {
     query: {
       range: filter.value.range,
       platform: filter.value.platforms.join(',') || undefined,
-      group: filter.value.groupIds.join(',') || undefined,
       model: filter.value.models.join(',') || undefined,
       group_by: matrixGroupBy.value,
       health_mode: healthMode.value,
@@ -703,12 +669,12 @@ function syncQuery() {
     },
   })
 }
-/** Dimensions catalog: range only — never re-filtered by platform/group/model selection. */
+/** Load filter choices for the displayed group and range. */
 async function loadDimensions(signal?: AbortSignal, id = sequence) {
   const rangeOnly: MonitorFilter = {
     range: filter.value.range,
     platforms: [],
-    groupIds: [],
+    groupIds: [PUBLIC_PRICING_GROUP_ID],
     models: [],
   }
   const next = await api.getDimensions(rangeOnly, isAdmin.value, signal)
@@ -804,7 +770,6 @@ function clearDimensions() {
   filter.value = {
     ...filter.value,
     platforms: [],
-    groupIds: [],
     models: [],
   }
 }

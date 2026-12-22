@@ -22,7 +22,7 @@ FAMILIES = (
 )
 # Keep in sync with chatModelHasNativeVision in backend/internal/handler/chat_image_tool.go.
 VERIFIED_IMAGE_MODELS = {
-    'qwen3.8-flash', 'deepseek-v4.1-flash-1017', 'glm-5.3-flash', 'claude-sonnet-4-6',
+    'qwen3.8-flash', 'deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash-1214', 'glm-5.3-flash', 'claude-sonnet-4-6',
     'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2',
 }
 # Endpoint constraints, checked against Qiniu's model_constraints and NVIDIA model cards.
@@ -33,6 +33,7 @@ MODEL_LIMITS = {
     'gpt-6.2-sol': (872000,128000),
     'gpt-6.1-terra': (872000,128000),
     'deepseek-v4.1-flash-1017': (1000000,384000),
+    'deepseek-v4.1-flash-1214': (1000000,384000),
     'qwen3.8-flash': (1000000,128000),
     'nemotron-3.5-super-vl': (1000000,131072),
     **{model: (1050000, 128000) for model in ('gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna',
