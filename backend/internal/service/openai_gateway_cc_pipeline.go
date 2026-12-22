@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -169,6 +170,57 @@ func (s *OpenAIGatewayService) resolveCCFallbackTarget(account *Account) (apiKey
 
 const chatCompletionsUseRequiredForNamedToolChoice = "chat_completions_use_required_for_named_tool_choice"
 
+// Agent clients can enumerate the same functions in a different order each
+// turn. On SiliconFlow these definitions are part of the DeepSeek prefix.
+// Reorder only unambiguous declarations. Keep message/tool-call order and the
+// original JSON of every schema (including property order and numeric bounds).
+func stableSiliconFlowToolPrefix(targetURL string, body []byte) []byte {
+	if !strings.HasPrefix(targetURL, "https://api.siliconflow.cn/") ||
+		!strings.EqualFold(gjson.GetBytes(body, "model").String(), "deepseek-ai/DeepSeek-V4.1-Flash") {
+		return body
+	}
+	tools := gjson.GetBytes(body, "tools")
+	if !tools.IsArray() {
+		return body
+	}
+	items := tools.Array()
+	if len(items) < 2 {
+		return body
+	}
+	byName := make(map[string]string, len(items))
+	names := make([]string, 0, len(items))
+	for _, tool := range items {
+		name := tool.Get("function.name")
+		if tool.Get("type").String() != "function" || name.Type != gjson.String || name.Str == "" ||
+			tool.Get("cache_control").Exists() || tool.Get("function.cache_control").Exists() {
+			return body
+		}
+		if _, duplicate := byName[name.Str]; duplicate {
+			return body
+		}
+		byName[name.Str] = tool.Raw
+		names = append(names, name.Str)
+	}
+	if slices.IsSorted(names) {
+		return body
+	}
+	slices.Sort(names)
+	var result bytes.Buffer
+	result.Grow(len(tools.Raw))
+	result.WriteByte('[')
+	for i, name := range names {
+		if i > 0 {
+			result.WriteByte(',')
+		}
+		result.WriteString(byName[name])
+	}
+	result.WriteByte(']')
+	if updated, err := sjson.SetRawBytes(body, "tools", result.Bytes()); err == nil {
+		return updated
+	}
+	return body
+}
+
 // Some Chat Completions relays accept required but reject a named choice.
 // Requiring the only offered tool preserves the caller's selected function.
 func adaptNamedChatCompletionsToolChoice(account *Account, body []byte) []byte {
@@ -262,6 +314,7 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	// passed back to the API"。在共用出站点补空格占位，真实明文不覆盖。
 	body = ensureDeepSeekChatReasoningPlaceholders(account, body)
 	body = adaptNamedChatCompletionsToolChoice(account, body)
+	body = stableSiliconFlowToolPrefix(targetURL, body)
 	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 	var headerGuard *openAIFirstOutputHeaderGuard
 	const imageOutputTimeout = 45 * time.Second
