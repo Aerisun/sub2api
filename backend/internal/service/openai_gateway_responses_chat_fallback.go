@@ -21,8 +21,56 @@ import (
 	"go.uber.org/zap"
 )
 
-// forwardResponsesViaRawChatCompletions serves /v1/responses clients through an
-// upstream that only supports /v1/chat/completions.
+const deepSeekChatPrefixCacheExtraKey = "deepseek_chat_prefix_cache"
+
+// Some DeepSeek relays report prefix cache usage through Chat Completions.
+// Keep native Responses for compaction and inputs that require its wire format.
+func shouldUseDeepSeekChatPrefixCache(c *gin.Context, account *Account, body []byte) bool {
+	if account == nil || account.Platform != PlatformDeepseek || account.Type != AccountTypeAPIKey ||
+		!account.IsAdaptiveAPIProtocol() || account.Extra[deepSeekChatPrefixCacheExtraKey] != true ||
+		isExplicitOpenAICompactContext(c) {
+		return false
+	}
+	cacheKey := gjson.GetBytes(body, "prompt_cache_key")
+	input := gjson.GetBytes(body, "input")
+	if cacheKey.Type != gjson.String || strings.TrimSpace(cacheKey.String()) == "" ||
+		gjson.GetBytes(body, "previous_response_id").Exists() || gjson.GetBytes(body, "context_management").Exists() ||
+		openAIJSONValueMayContainImageInput(input) || !canBridgeDeepSeekPrefixCacheTools(gjson.GetBytes(body, "tools")) {
+		return false
+	}
+	for _, item := range input.Array() {
+		switch item.Get("type").String() {
+		case "", "message", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output",
+			"tool_search_call", "tool_search_output":
+		case "additional_tools":
+			if !canBridgeDeepSeekPrefixCacheTools(item.Get("tools")) {
+				return false
+			}
+		case "reasoning":
+			if item.Get("encrypted_content").String() != "" &&
+				len(item.Get("summary").Array()) == 0 && len(item.Get("content").Array()) == 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func canBridgeDeepSeekPrefixCacheTools(tools gjson.Result) bool {
+	for _, tool := range tools.Array() {
+		switch tool.Get("type").String() {
+		case "function", "custom", "namespace", "tool_search":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// forwardResponsesViaRawChatCompletions serves /v1/responses clients using a
+// Chat Completions upstream.
 func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 	ctx context.Context,
 	c *gin.Context,
