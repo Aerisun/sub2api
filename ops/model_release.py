@@ -25,6 +25,7 @@ FILES = {
     'api-guide.html': generate_guide.GUIDE,
     'model-prices.html': generate_prices.OUTPUT,
     'aerisunModels.json': ROOT/'frontend/src/config/aerisunModels.json',
+    'claudeModelWindows.json': ROOT/'frontend/src/config/claudeModelWindows.json',
 }
 
 

@@ -1233,19 +1233,29 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 
 func (h *GatewayHandler) writeClaudeCodeModels(c *gin.Context, group *service.Group) {
 	modelIDs := service.FilterCodexModelIDsForGroup(h.codexModelIDsForGroup(c.Request.Context(), group, ""), group)
-	models := make([]claude.Model, 0, len(modelIDs))
-	for _, id := range modelIDs {
-		name := service.GatewayPickerModelName(id)
-		models = append(models, claude.Model{
-			ID:          service.ClaudeCodeDiscoveryModelID(id),
-			Type:        "model",
-			DisplayName: name,
-			CreatedAt:   "2024-01-01T00:00:00Z",
-		})
+	models, profile, err := h.gatewayService.BuildClaudeCodeCatalogForGroup(c.Request.Context(), group, modelIDs)
+	if err != nil {
+		h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to build Claude Code model catalog")
+		return
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.Header("Vary", service.ClaudeCodeModelCatalogHeader)
-	writeModelsListResponse(c, models)
+	if requested := c.Param("model"); requested != "" {
+		// Existing sessions and direct model retrieval may use the original
+		// alias without the explicit context selector.
+		canonical, ok := service.ClaudeCodeCanonicalModelID(requested)
+		if ok {
+			for i := range models {
+				if models[i].PublicModel == canonical {
+					models[i].ID = requested
+					break
+				}
+			}
+		}
+		writeModelsListResponse(c, models)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "list", "data": models, "has_more": false, "sub2api_client_profile": profile})
 }
 
 // CodexModels returns the effective group model list using the manifest shape

@@ -100,14 +100,15 @@ describe('UseKeyModal', () => {
     })
     const settings = JSON.parse(wrapper.findAll('pre code').map(code => code.text()).find(text => text.includes('"$schema"'))!)
     expect(settings.model).toBeUndefined()
-    expect(settings.env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+    expect(settings.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('1000000')
+    expect(settings.modelSettings['sub2api-anthropic-deepseek-v4.1-flash-1017'].autoCompactWindow).toBe(1000000)
     expect(Object.keys(settings.modelSettings)).toEqual(['sub2api-anthropic-deepseek-v4.1-flash-1017'])
     await wrapper.findAll('button').find(button => button.text().includes('keys.useKeyModal.cliTabs.opencode'))!.trigger('click')
     const cfg = JSON.parse(wrapper.find('pre code').text())
     expect(Object.keys(cfg.provider.composite.models)).toEqual(['deepseek-v4.1-flash-1017'])
   })
 
-  it('enables composite Claude discovery and keeps client compaction defaults in every shell', async () => {
+  it('enables Claude discovery and retains each model context window in every shell', async () => {
     const wrapper = mount(UseKeyModal, {
       props: { show: true, apiKey: 'sk-site-test', baseUrl: 'https://aerisun.top/sub2api', platform: 'composite' },
       global: { stubs: {
@@ -129,8 +130,9 @@ describe('UseKeyModal', () => {
       expect(settings.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE).toBe('1')
       expect(settings.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe('1')
       expect(settings.env.CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS).toBe('8000')
-      expect(settings.env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT).toBe('1')
-      expect(settings.env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+      expect(settings.env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT).toBe('0')
+      expect(settings.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('1000000')
+      expect(settings.env.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBe('0')
       expect(settings.env.ANTHROPIC_CUSTOM_HEADERS).toBe('X-Sub2API-Model-Catalog: claude-code')
       expect(settings.env.ANTHROPIC_CUSTOM_MODEL_OPTION).toBe('')
       expect(settings.env.ANTHROPIC_API_KEY).toBe('')
@@ -141,9 +143,12 @@ describe('UseKeyModal', () => {
       expect(settings.env).not.toHaveProperty('CLAUDE_CODE_AUTO_COMPACT_WINDOW')
       for (const model of ['deepseek-v4.1-flash-1017', 'nemotron-3.5-lightning', 'nemotron-3.5-super-vl']) {
         expect(settings.modelSettings['sub2api-anthropic-' + model]).toEqual({
-          effortLevel: 'low', maxEffortLevel: 'max'
+          autoCompactWindow: 1000000, effortLevel: 'low', maxEffortLevel: 'max'
         })
       }
+      expect(settings.modelSettings['sub2api-anthropic-gpt-6.3-astra'].autoCompactWindow).toBe(872000)
+      expect(settings.modelSettings['sub2api-anthropic-laguna-xs-2.1'].autoCompactWindow).toBe(262144)
+      expect(settings.modelSettings['sub2api-anthropic-claude-sonnet-4-6']).not.toHaveProperty('autoCompactWindow')
       expect(settings.env.NO_PROXY.split(',')).toContain('aerisun.top')
       expect(settings.availableModels).toEqual(['sub2api-anthropic'])
       expect(settings.modelPicker).toEqual({replaceBuiltInOptions: false, options: []})
@@ -157,7 +162,7 @@ describe('UseKeyModal', () => {
       expect(environment.ANTHROPIC_BASE_URL).toBe(settings.env.ANTHROPIC_BASE_URL)
       expect(environment.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe('1')
       expect(environment.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT).toBe('1')
-      expect(environment).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+      expect(environment.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('1000000')
       expect(environment.ANTHROPIC_CUSTOM_HEADERS).toBe(settings.env.ANTHROPIC_CUSTOM_HEADERS)
       const installer = blocks.find(content => content.includes('--install'))!
       expect(installer).toContain('https://aerisun.top/sub2api/client-streaming/claude-stream-wrapper.cjs')
@@ -167,7 +172,7 @@ describe('UseKeyModal', () => {
     }
   })
 
-  it('leaves the context unset even for a key restricted to a single chat model', () => {
+  it('sets the exact context window for a key restricted to a single chat model', () => {
     const wrapper = mount(UseKeyModal, {
       props: {
         show: true, apiKey: 'sk-test', baseUrl: 'https://aerisun.top/sub2api', platform: 'composite',
@@ -180,12 +185,33 @@ describe('UseKeyModal', () => {
     })
     const blocks = wrapper.findAll('pre code').map(code => code.text())
     const settings = JSON.parse(blocks.find(content => content.includes('"$schema"'))!)
-    expect(settings.env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
-    expect(settings.modelSettings['sub2api-anthropic-gpt-6.3-astra']).not.toHaveProperty('autoCompactWindow')
+    expect(settings.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('872000')
+    expect(settings.modelSettings['sub2api-anthropic-gpt-6.3-astra'].autoCompactWindow).toBe(872000)
     const extension = JSON.parse(blocks.find(content => content.includes('"claudeCode.environmentVariables"'))!)
     expect(extension['claudeCode.environmentVariables']).toContainEqual({
-      name: 'CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT', value: '1'
+      name: 'CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT', value: '0'
     })
+    wrapper.unmount()
+  })
+
+  it('uses the selected key’s live model context instead of a bundled limit', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ sub2api_client_profile: {
+      max_context_tokens: 512000, model_settings: { 'sub2api-anthropic-gpt-6.3-astra': { autoCompactWindow: 512000 } },
+      requires_per_model_compaction: false, has_unknown_window: false
+    } }) })
+    vi.stubGlobal('fetch', fetch)
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey: 'sk-live-test', baseUrl: window.location.origin, platform: 'composite', allowedModels: ['gpt-6.3-astra'] },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: { template: '<span />' } } }
+    })
+    await flushPromises()
+    const settings = JSON.parse(wrapper.findAll('pre code').map(code => code.text()).find(text => text.includes('"$schema"'))!)
+    expect(settings.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('512000')
+    expect(settings.modelSettings['sub2api-anthropic-gpt-6.3-astra'].autoCompactWindow).toBe(512000)
+    expect(fetch).toHaveBeenCalledWith(window.location.origin + '/v1/models', expect.objectContaining({headers: {
+      Authorization: 'Bearer sk-live-test', 'X-Sub2API-Model-Catalog': 'claude-code'
+    }}))
+    wrapper.unmount()
   })
 
   it('omits the attribution override from every standard Claude Code setup form', async () => {

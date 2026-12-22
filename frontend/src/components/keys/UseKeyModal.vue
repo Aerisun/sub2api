@@ -277,6 +277,7 @@ import { buildCodexModelCatalogUrl, fetchCodexModelsManifest } from '@/api/codex
 import type { GroupPlatform, ModelAllowlist } from '@/types'
 import aerisunModels from '@/config/aerisunModels.json'
 import { claudeStreamingSetupCommand } from '@/utils/claudeStreaming'
+import { claudeAliasPrefix, claudeContextEnvironment, fallbackClaudeContextProfile, fetchClaudeContextProfile, type ClaudeContextProfile } from '@/utils/claudeModelConfig'
 import {
   findCodexCatalogModel,
   formatCodexReasoningEffortTomlLine,
@@ -328,6 +329,25 @@ const compositeModels = computed(() => {
   }))
 })
 const compositeDefaultModel = computed(() => Object.keys(compositeModels.value)[0] || '')
+const liveClaudeProfile = ref<ClaudeContextProfile | null>(null)
+watch(() => [props.show, props.platform, props.baseUrl, props.apiKey] as const, async ([show, platform, url, key], _, onCleanup) => {
+  liveClaudeProfile.value = null
+  if (!show || platform !== 'composite' || !key) return
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 5000)
+  onCleanup(() => {
+    clearTimeout(timeout)
+    controller.abort()
+  })
+  try {
+    const profile = await fetchClaudeContextProfile(url, key, controller.signal)
+    if (!controller.signal.aborted) liveClaudeProfile.value = profile
+  } catch {
+    // Keep the bundled catalog available when discovery is temporarily unreachable.
+  } finally {
+    clearTimeout(timeout)
+  }
+}, { immediate: true })
 
 const { t } = useI18n()
 const { copyToClipboard: clipboardCopy } = useClipboard()
@@ -923,15 +943,23 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
   }
 
   const models = compositeModels.value
-  const aliasPrefix = 'sub2api-anthropic-'
+  const aliasPrefix = claudeAliasPrefix
   const groupModels = props.modelAllowlist?.enabled ? props.modelAllowlist.models : undefined
   const publicModels = props.allowedModels?.length ? props.allowedModels : groupModels
   const publicModelID = (model: string) => publicModels?.find(id => id.toLowerCase() === model) ?? model
+  const contextProfile = liveClaudeProfile.value ?? fallbackClaudeContextProfile(Object.keys(models).map(publicModelID))
+  const modelSettings = { ...contextProfile.model_settings } as Record<string, { autoCompactWindow?: number, effortLevel?: string, maxEffortLevel?: string }>
+  for (const [model, entry] of Object.entries(models)) {
+    if ('reasoning' in entry && entry.reasoning) {
+      const id = aliasPrefix + publicModelID(model)
+      modelSettings[id] = { ...modelSettings[id], effortLevel: 'low', maxEffortLevel: 'max' }
+    }
+  }
   const discoverySetting = { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' }
   const modelEnvironment = props.platform === 'composite' ? {
     ...discoverySetting,
     CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: '8000',
-    CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: '1',
+    ...claudeContextEnvironment(contextProfile, false),
     ANTHROPIC_MODEL: '',
     ANTHROPIC_DEFAULT_MODEL: '',
     CLAUDE_CODE_SUBAGENT_MODEL: 'inherit',
@@ -971,12 +999,10 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
   }
   const vscodeContent = JSON.stringify({
     $schema: 'https://json.schemastore.org/claude-code-settings.json',
-    env: environment,
+    env: props.platform === 'composite' ? { ...environment, ...claudeContextEnvironment(contextProfile, true) } : environment,
     ...(props.platform === 'composite' ? {
       availableModels: [aliasPrefix.slice(0, -1)],
-      modelSettings: Object.fromEntries(Object.entries(models)
-        .filter(([, entry]) => 'reasoning' in entry && entry.reasoning)
-        .map(([model]) => [aliasPrefix + publicModelID(model), { effortLevel: 'low', maxEffortLevel: 'max' }])),
+      modelSettings,
       modelPicker: {
         replaceBuiltInOptions: false,
         options: []

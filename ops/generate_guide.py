@@ -40,6 +40,17 @@ MODEL_LIMITS = {
                                             'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna')},
 }
 
+# Offline setup fallback for the currently published models. The authenticated
+# Claude discovery endpoint supplies routing-pool context limits when available.
+CLAUDE_CONTEXT_WINDOWS = {
+    **{model: 872000 for model in MODEL_LIMITS if model.startswith('gpt-')},
+    **dict.fromkeys(('claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5',
+                     'claude-sonnet-4-6', 'claude-haiku-5-5', 'deepseek-v4.1-flash-1017',
+                     'deepseek-v4.1-flash-1214', 'qwen3.8-flash', 'glm-5.3-flash',
+                     'nemotron-3.5-lightning', 'nemotron-3.5-super-vl'), 1000000),
+    'laguna-xs-2.1': 262144,
+}
+
 NVIDIA_REASONING = {
     'nemotron-3.5-super-vl': ('none', 'low', 'high'),
 }
@@ -92,6 +103,8 @@ def render_catalog(models, details=None):
             detail = details.get(model.lower(), {})
             display = detail.get('display_name') or model
             attributes = f' data-model-label="{escape(display)}"' if display != model else ''
+            if kind(model, details) == 'chat' and model.lower() in CLAUDE_CONTEXT_WINDOWS:
+                attributes += f' data-claude-context-window="{CLAUDE_CONTEXT_WINDOWS[model.lower()]}"'
             buttons.append(f'<button class="docs-model-id docs-copy btn btn-secondary" type="button" '
                            f'data-model-id="{escape(model)}" data-model-kind="{kind(model, details)}"{attributes} '
                            f'data-copy="{escape(model)}" aria-label="复制 {escape(model)}">{escape(display)}</button>')
@@ -194,6 +207,8 @@ def generate(group, *, guide_path=GUIDE, catalog_path=None):
     catalog_path.parent.mkdir(parents=True, exist_ok=True)
     catalog = chat_model_catalog(models, details)
     catalog_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + '\n')
+    windows = {model: CLAUDE_CONTEXT_WINDOWS[model.lower()] for model in catalog if model.lower() in CLAUDE_CONTEXT_WINDOWS}
+    catalog_path.with_name('claudeModelWindows.json').write_text(json.dumps(windows, indent=2) + '\n')
     print(f'Published {len(models)} guide model IDs and {len(catalog)} shared chat models.')
 
 

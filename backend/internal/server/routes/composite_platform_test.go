@@ -81,7 +81,10 @@ func TestClaudeCodeDiscoveryModelUsesCanonicalRoutingAndPermissions(t *testing.T
 	}{
 		{"/v1/messages", "sub2api-anthropic-gpt-6-sol", http.StatusNoContent},
 		{"/v1/messages/count_tokens", "sub2api-anthropic-gpt-6-sol", http.StatusNoContent},
+		{"/v1/messages", "sub2api-anthropic-gpt-6-sol[1m]", http.StatusNoContent},
+		{"/v1/messages/count_tokens", "sub2api-anthropic-gpt-6-sol[1m]", http.StatusNoContent},
 		{"/v1/messages", "sub2api-anthropic-claude-sonnet-5-5", http.StatusNotFound},
+		{"/v1/messages", "sub2api-anthropic-claude-sonnet-5-5[1m]", http.StatusNotFound},
 		{"/v1/responses", "sub2api-anthropic-gpt-6-sol", http.StatusNotFound},
 	} {
 		body := strings.NewReader(`{"model":"` + test.model + `","messages":[]}`)

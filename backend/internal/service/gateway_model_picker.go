@@ -1,6 +1,11 @@
 package service
 
-import "strings"
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
 
 const (
 	ClaudeCodeModelCatalogHeader = "X-Sub2API-Model-Catalog"
@@ -18,7 +23,97 @@ func ClaudeCodeCanonicalModelID(modelID string) (string, bool) {
 	if !ok || canonical == "" {
 		return modelID, false
 	}
+	canonical = normalizeClaudeCodeLongContextModel(canonical)
+	if strings.EqualFold(canonical, claudeCodeLongContextModelSuffix) {
+		return modelID, false
+	}
 	return canonical, true
+}
+
+// Claude Code's gateway discovery reads id, display_name and description.
+// The [1m] selector explicitly declares a one-million-token window to the
+// client. Other window sizes must be supplied through its user configuration.
+type ClaudeCodeCatalogModel struct {
+	ID            string `json:"id"`
+	Type          string `json:"type"`
+	DisplayName   string `json:"display_name"`
+	Description   string `json:"description,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	PublicModel   string `json:"public_model"`
+	ContextWindow int64  `json:"context_window,omitempty"`
+}
+
+type ClaudeCodeModelSetting struct {
+	AutoCompactWindow int64 `json:"autoCompactWindow"`
+}
+
+type ClaudeCodeClientProfile struct {
+	MaxContextTokens           int64                             `json:"max_context_tokens,omitempty"`
+	ModelSettings              map[string]ClaudeCodeModelSetting `json:"model_settings"`
+	RequiresPerModelCompaction bool                              `json:"requires_per_model_compaction"`
+	HasUnknownWindow           bool                              `json:"has_unknown_window"`
+}
+
+// BuildClaudeCodeCatalogForGroup shares the effective model list and context
+// metadata with the Codex catalog. The client profile is used by our setup UI;
+// it is not an Anthropic API extension that Claude Code relies on for discovery.
+func (s *GatewayService) BuildClaudeCodeCatalogForGroup(ctx context.Context, group *Group, modelIDs []string) ([]ClaudeCodeCatalogModel, ClaudeCodeClientProfile, error) {
+	manifest, err := s.BuildCodexModelsManifestForGroup(ctx, group, "", modelIDs)
+	if err != nil {
+		return nil, ClaudeCodeClientProfile{}, err
+	}
+	var codex struct {
+		Models []struct {
+			Slug             string `json:"slug"`
+			ContextWindow    int64  `json:"context_window"`
+			MaxContextWindow int64  `json:"max_context_window"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(manifest, &codex); err != nil {
+		return nil, ClaudeCodeClientProfile{}, err
+	}
+	models := make([]ClaudeCodeCatalogModel, 0, len(codex.Models))
+	profile := ClaudeCodeClientProfile{ModelSettings: make(map[string]ClaudeCodeModelSetting)}
+	for _, item := range codex.Models {
+		window := item.MaxContextWindow
+		if window <= 0 {
+			window = item.ContextWindow
+		}
+		// A generic compatibility descriptor has no verified native window.
+		if item.ContextWindow == configuredCodexFallbackContext && window == configuredCodexFallbackContext {
+			window = 0
+		}
+		baseID := ClaudeCodeDiscoveryModelID(item.Slug)
+		model := ClaudeCodeCatalogModel{
+			ID: baseID, Type: "model", DisplayName: GatewayPickerModelName(item.Slug),
+			CreatedAt: "2024-01-01T00:00:00Z", PublicModel: item.Slug, ContextWindow: window,
+		}
+		if window == 1_000_000 {
+			model.ID += claudeCodeLongContextModelSuffix
+		}
+		if window > 0 {
+			model.Description = fmt.Sprintf("Context window: %d tokens", window)
+			if window > profile.MaxContextTokens {
+				profile.MaxContextTokens = window
+			}
+		} else {
+			profile.HasUnknownWindow = true
+		}
+		// Preserve Claude's own effort and auto-compaction defaults for native
+		// Claude models. Custom models need an explicit per-model threshold.
+		if !isClaudeCodexModel(item.Slug) && window >= 100_000 {
+			profile.ModelSettings[baseID] = ClaudeCodeModelSetting{AutoCompactWindow: window}
+		}
+		models = append(models, model)
+	}
+	for _, model := range models {
+		if model.ContextWindow != profile.MaxContextTokens {
+			profile.RequiresPerModelCompaction = true
+			break
+		}
+	}
+	profile.RequiresPerModelCompaction = profile.RequiresPerModelCompaction || profile.HasUnknownWindow
+	return models, profile, nil
 }
 
 var gatewayPickerNames = map[string]string{
