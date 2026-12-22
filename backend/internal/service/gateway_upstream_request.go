@@ -20,6 +20,9 @@ import (
 
 func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Context, account *Account, body []byte, token, tokenType, modelID string, reqStream bool, mimicClaudeCode bool) (*http.Request, []byte, error) {
 	body = stripDeferredToolCacheControl(body)
+	if account.Platform == PlatformAnthropic && account.Type == AccountTypeAPIKey && strings.HasPrefix(modelID, "claude-") {
+		body = ensureClaudeCacheBreakpoint(body)
+	}
 	if account.Platform == PlatformAnthropic && account.Type == AccountTypeServiceAccount {
 		req, err := s.buildUpstreamRequestAnthropicVertex(ctx, c, account, body, token, modelID, reqStream)
 		return req, body, err

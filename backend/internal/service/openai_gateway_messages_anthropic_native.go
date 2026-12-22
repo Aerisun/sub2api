@@ -72,6 +72,9 @@ func (s *OpenAIGatewayService) forwardAnthropicViaNativeAnthropicEndpoint(
 	// 无法接受的 web-search 历史块（GLM/Kimi/DeepSeek 对 server_tool_use 400）。
 	body = StripEmptyTextBlocks(body)
 	body = FilterWebSearchHistoryBlocks(body, upstreamModel)
+	if strings.HasPrefix(strings.ToLower(originalModel), "deepseek-") {
+		body = stripDeepSeekClientAttribution(body)
+	}
 
 	logger.LegacyPrintf("service.gateway", "[CN Anthropic 直通] account=%d(%s) platform=%s model=%s upstream=%s stream=%v",
 		account.ID, account.Name, account.Platform, originalModel, upstreamModel, clientStream)
@@ -117,6 +120,36 @@ func (s *OpenAIGatewayService) forwardAnthropicViaNativeAnthropicEndpoint(
 		return s.handleNativeAnthropicStreamingResponse(ctx, resp, c, account, originalModel, billingModel, upstreamModel, reasoningEffort, startTime)
 	}
 	return s.handleNativeAnthropicBufferedResponse(ctx, resp, c, account, originalModel, billingModel, upstreamModel, reasoningEffort, startTime)
+}
+
+// Claude Code emits a per-turn checksum in a separate system block. DeepSeek
+// tokenizes that metadata as prompt text, breaking the prefix at token one.
+// Only remove the single generated block, never the client's instructions.
+func stripDeepSeekClientAttribution(body []byte) []byte {
+	const prefix = claudeCodeBillingHeaderPrefix + ": cc_version="
+	if !bytes.Contains(body, []byte(prefix)) {
+		return body
+	}
+	system := gjson.GetBytes(body, "system")
+	if !system.IsArray() {
+		return body
+	}
+	blocks := system.Array()
+	for i, block := range blocks {
+		text := block.Get("text").String()
+		if block.Get("type").String() != "text" || !strings.HasPrefix(text, prefix) ||
+			!strings.Contains(text, claudeCodeEntrypointMarker) || strings.ContainsAny(text, "\r\n") {
+			continue
+		}
+		path := fmt.Sprintf("system.%d", i)
+		if len(blocks) == 1 {
+			path = "system"
+		}
+		if next, err := sjson.DeleteBytes(body, path); err == nil {
+			return next
+		}
+	}
+	return body
 }
 
 // nativeAnthropicTargetURL 组装国产供应商原生 Anthropic messages 端点。

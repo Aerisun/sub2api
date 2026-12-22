@@ -125,6 +125,13 @@ func (r *ChannelMonitorRunner) Start() {
 		return
 	}
 	r.started = true
+	if svc, ok := r.svc.(*ChannelMonitorService); ok && r.settingService != nil {
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			svc.runCacheChecks(r.parentCtx, r.settingService)
+		}()
+	}
 	r.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), monitorStartupLoadTimeout)
