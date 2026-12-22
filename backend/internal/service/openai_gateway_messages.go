@@ -13,15 +13,12 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 )
-
-const claudeCodeGPTFastHeader = "X-Sub2API-GPT-Fast"
 
 // ForwardAsAnthropic accepts an Anthropic Messages request body, converts it
 // to OpenAI Responses API format, forwards to the OpenAI upstream, and converts
@@ -173,17 +170,10 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", tierErr.Error())
 		return nil, tierErr
 	}
-	speed := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "speed").String()))
-	if tier == "" && speed != "standard" {
-		nativeFast := speed == "fast" || containsBetaToken(c.GetHeader("anthropic-beta"), claude.BetaFastMode)
-		// A gateway preference must not apply a paid tier where the group's
-		// Codex transport deliberately uses standard speed.
-		gatewayFast := speed == "" && c.GetHeader(claudeCodeGPTFastHeader) == "1" &&
-			account.Platform == PlatformOpenAI && configuredCodexSupportsPriorityServiceTier(upstreamModel) &&
-			!codexFastUsesStandardUpstream(ctx, account)
-		if nativeFast || gatewayFast {
-			tier = OpenAIFastTierPriority
-		}
+	// The old setup guide set X-Sub2API-GPT-Fast unconditionally. Neither
+	// that legacy header nor a beta capability flag is a per-turn opt-in.
+	if tier == "" && strings.EqualFold(strings.TrimSpace(gjson.GetBytes(body, "speed").String()), "fast") {
+		tier = OpenAIFastTierPriority
 	}
 	responsesReq.ServiceTier = tier
 

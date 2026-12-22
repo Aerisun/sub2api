@@ -91,7 +91,10 @@ func TestForwardAsAnthropic_ClaudeCodeGPTFastPreference(t *testing.T) {
 		name, model, tier, want string
 		standard                bool
 	}{
-		{name: "GPT", model: "gpt-6-sol", want: "priority"},
+		{name: "legacy header and beta alone use model default", model: "gpt-6.3-astra"},
+		{name: "explicit fast", model: "gpt-6.3-astra", tier: `,"speed":"fast"`, want: "priority"},
+		{name: "explicit priority", model: "gpt-6-sol", tier: `,"service_tier":"priority"`, want: "priority"},
+		{name: "explicit default wins over speed", model: "gpt-6-sol", tier: `,"service_tier":"default","speed":"fast"`, want: "default"},
 		{name: "VIP standard transport", model: "gpt-6-sol", standard: true},
 		{name: "other family", model: "qwen3.8-flash"},
 		{name: "explicit tier", model: "gpt-6-sol", tier: `,"service_tier":"default"`, want: "default"},
@@ -110,12 +113,13 @@ func TestForwardAsAnthropic_ClaudeCodeGPTFastPreference(t *testing.T) {
 			}
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body)).WithContext(ctx)
-			c.Request.Header.Set(claudeCodeGPTFastHeader, "1")
+			c.Request.Header.Set("X-Sub2API-GPT-Fast", "1")
+			c.Request.Header.Set("anthropic-beta", "fast-mode-2026-02-01")
 			result, err := svc.ForwardAsAnthropic(ctx, c, account, body, "stable-cache-key", "")
 			require.NoError(t, err)
 			require.Equal(t, tc.want, gjson.GetBytes(upstream.lastBody, "service_tier").String())
 			require.Equal(t, tc.want, optionalStringValue(result.ServiceTier))
-			require.Empty(t, upstream.lastReq.Header.Get(claudeCodeGPTFastHeader))
+			require.Empty(t, upstream.lastReq.Header.Get("X-Sub2API-GPT-Fast"))
 		})
 	}
 }

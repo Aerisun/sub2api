@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
@@ -760,41 +758,15 @@ func TestApplyOpenAIFastPolicyToBody_BlockShortCircuitsUpstream(t *testing.T) {
 	require.Equal(t, string(body), string(updated), "block must not mutate body")
 }
 
-// TestForwardAsAnthropicMessages_BetaFastModePassesOpenAIFastPolicyByDefault
-// verifies the Anthropic-compat entrypoint chain: anthropic-beta: fast-mode →
-// BetaFastMode detection → ServiceTier="priority" injection
-// (openai_gateway_messages.go:60) → default OpenAI fast policy pass. We
-// exercise the same internal pipeline (Anthropic→Responses + BetaFastMode +
-// policy) without spinning up a real upstream HTTP server.
-func TestForwardAsAnthropicMessages_BetaFastModePassesOpenAIFastPolicyByDefault(t *testing.T) {
+// The full Messages translation (including beta flags and explicit speed)
+// is covered by TestForwardAsAnthropic_ClaudeCodeGPTFastPreference.
+func TestExplicitPriorityPassesOpenAIFastPolicyByDefault(t *testing.T) {
 	svc := newOpenAIGatewayServiceWithSettings(t, DefaultOpenAIFastPolicySettings())
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
-
-	// Step 1: parse Anthropic request (mirrors openai_gateway_messages.go:38-50).
-	anthropicBody := []byte(`{"model":"gpt-5.5","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`)
-	var anthropicReq apicompat.AnthropicRequest
-	require.NoError(t, json.Unmarshal(anthropicBody, &anthropicReq))
-	responsesReq, err := apicompat.AnthropicToResponses(&anthropicReq)
+	body := []byte(`{"model":"gpt-5.5","service_tier":"priority"}`)
+	upstreamBody, err := svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-5.5", body)
 	require.NoError(t, err)
-
-	// Step 2: BetaFastMode header → service_tier="priority" (mirrors line 58-61).
-	headers := http.Header{}
-	headers.Set("anthropic-beta", claude.BetaFastMode)
-	require.True(t, containsBetaToken(headers.Get("anthropic-beta"), claude.BetaFastMode))
-	responsesReq.ServiceTier = "priority"
-	responsesReq.Model = "gpt-5.5"
-
-	// Step 3: marshal & apply fast policy (mirrors line 78 + 149).
-	responsesBody, err := json.Marshal(responsesReq)
-	require.NoError(t, err)
-	require.Equal(t, "priority", gjson.GetBytes(responsesBody, "service_tier").String(), "前置：beta 翻译应当注入 priority")
-
-	upstreamBody, policyErr := svc.applyOpenAIFastPolicyToBody(context.Background(), account, "gpt-5.5", responsesBody)
-	require.NoError(t, policyErr)
-
-	// Step 4: default policy must preserve the explicit fast/priority request.
-	require.Equal(t, "priority", gjson.GetBytes(upstreamBody, "service_tier").String(),
-		"default policy should pass service_tier=priority through to upstream")
+	require.Equal(t, "priority", gjson.GetBytes(upstreamBody, "service_tier").String())
 }
 
 // --- Fix1: passthrough capturedSessionModel must follow session.update ---

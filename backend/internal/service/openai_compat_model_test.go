@@ -532,7 +532,7 @@ func TestForwardAsAnthropic_GPT6AstraPromptCacheIdentityStableAcrossAppendedTurn
 				c, _ := gin.CreateTestContext(rec)
 				c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
 				c.Request.Header.Set("Content-Type", "application/json")
-				c.Request.Header.Set(claudeCodeGPTFastHeader, "1")
+				c.Request.Header.Set("X-Sub2API-GPT-Fast", "1")
 
 				result, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", mappedModel)
 				require.NoError(t, err)
@@ -545,7 +545,7 @@ func TestForwardAsAnthropic_GPT6AstraPromptCacheIdentityStableAcrossAppendedTurn
 			require.Equal(t, mappedModel, gjson.GetBytes(upstream.bodies[1], "model").String())
 			for _, body := range upstream.bodies {
 				require.Equal(t, "high", gjson.GetBytes(body, "reasoning.effort").String())
-				require.Equal(t, "priority", gjson.GetBytes(body, "service_tier").String())
+				require.False(t, gjson.GetBytes(body, "service_tier").Exists())
 			}
 			firstCacheKey := gjson.GetBytes(upstream.bodies[0], "prompt_cache_key").String()
 			secondCacheKey := gjson.GetBytes(upstream.bodies[1], "prompt_cache_key").String()
