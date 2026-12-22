@@ -47,7 +47,7 @@ const (
 	codexAutoModelPrefix              = "codex-auto-"
 )
 
-// FilterCodexModelIDsForGroup removes dedicated media-generation models,
+// FilterCodexModelIDsForGroup removes models for dedicated non-chat endpoints,
 // wildcard mapping keys, and Codex automatic modes from a client catalog.
 // Automatic modes are retained only when the group's enabled model allowlist
 // explicitly selects the exact slug; account model mappings describe routing
@@ -72,7 +72,7 @@ func FilterCodexModelIDsForGroup(modelIDs []string, group *Group) []string {
 		if modelID == "" {
 			continue
 		}
-		if isCodexDedicatedMediaModel(modelID) {
+		if isCodexNonChatModel(modelID) {
 			continue
 		}
 		if strings.Contains(modelID, "*") {
@@ -91,9 +91,26 @@ func FilterCodexModelIDsForGroup(modelIDs []string, group *Group) []string {
 	return filtered
 }
 
+// A catalog's first visible entry can become the Desktop default. Retrieval
+// models belong in the regular /v1/models list, never in a Responses picker.
+func isCodexNonChatModel(modelID string) bool {
+	canonical := strings.ToLower(codexProviderQualifiedModelID(modelID))
+	switch canonical {
+	case "image_generation", "image_recognition", "web_search":
+		return true
+	}
+	for _, part := range strings.FieldsFunc(canonical, func(r rune) bool { return r == '-' || r == '_' || r == '/' }) {
+		switch part {
+		case "embed", "embedding", "embeddings", "rerank", "reranker", "reranking":
+			return true
+		}
+	}
+	return isCodexDedicatedMediaModel(modelID)
+}
+
 func isCodexDedicatedMediaModel(modelID string) bool {
 	canonical := codexProviderQualifiedModelID(modelID)
-	return IsGPTImageGenerationModel(canonical) ||
+	return IsStandardOpenAIRealtimeModel(canonical) || IsGPTImageGenerationModel(canonical) ||
 		isImageGenerationModel(canonical) ||
 		xai.IsGrokImagineModel(modelID)
 }
@@ -511,11 +528,35 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 			descriptor.DefaultReasoningLevel = &defaultReasoningLevel
 			descriptor.SupportedReasoningLevels = configuredCodexGPTReasoningLevels(modelID)
 			descriptor.DefaultReasoningSummary = "none"
+			if isOpenAIGPT6Model(modelID) || isOpenAIGPT56Model(modelID) {
+				descriptor.DefaultReasoningSummary = "auto"
+			}
 			descriptor.TruncationPolicy = configuredCodexTruncationPolicy{Mode: "tokens", Limit: configuredCodexToolOutputMaxTokens}
 			// GPT-6 Sol/Luna retain the existing 5.6 Codex window as an offline
 			// compatibility template; live account metadata remains authoritative.
-			if isOpenAIGPT56Model(modelID) || openai.IsGPT6SolOrLunaModelSpelling(modelID) || openai.IsGPT61SolModelSpelling(modelID) {
+			if isOpenAIGPT56Model(modelID) || openai.IsGPT6SolOrLunaModelSpelling(modelID) || isOpenAIGPT61SolModel(modelID) {
 				descriptor.MaxContextWindow = configuredCodexGPT56MaxContext
+			}
+			if isOpenAIGPT61SolModel(modelID) {
+				descriptor.ContextWindow = 1_050_000
+				descriptor.MaxContextWindow = 1_050_000
+				descriptor.DefaultReasoningSummary = "auto"
+			}
+			if isOpenAIGPT61TerraModel(modelID) {
+				// The verified Codex channel advertises a smaller window than
+				// the public API card. Live account metadata remains authoritative.
+				defaultReasoningLevel := "low"
+				descriptor.DefaultReasoningLevel = &defaultReasoningLevel
+				descriptor.ContextWindow = 500_000
+				descriptor.MaxContextWindow = 872_000
+				multiAgentEffort := "xhigh"
+				descriptor.MultiAgentReasoningEffort = &multiAgentEffort
+				descriptor.MultiAgentVersion = "v2"
+			}
+			if isOpenAIGPT63AstraModel(modelID) {
+				// Match the verified Codex channel's default and expanded windows.
+				descriptor.ContextWindow = 272_000
+				descriptor.MaxContextWindow = 872_000
 			}
 			if isOpenAIGPT6AstraModel(modelID) {
 				// Codex resolves the Ultra workflow to this effort before inference.
@@ -544,6 +585,15 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		// the bundled official snapshot. Explicit upstream metadata still wins.
 		descriptor.ContextWindow = 500_000
 	}
+	// These verified model limits fill gaps in provider catalogs. Synced upstream
+	// metadata is applied after this descriptor is built.
+	switch strings.ToLower(codexProviderQualifiedModelID(modelID)) {
+	case "claude-fable-5-2", "claude-haiku-5-5", "claude-sonnet-4-6", "claude-sonnet-5-5",
+		"glm-5.3-flash", "qwen3.8-flash", "qwen3.8-flash-next":
+		descriptor.ContextWindow = 1_000_000
+		descriptor.MaxContextWindow = 1_000_000
+	}
+
 	return descriptor
 }
 
@@ -578,7 +628,7 @@ func configuredCodexSupportsPriorityServiceTier(modelID string) bool {
 }
 
 func configuredCodexSupportsUltrafastServiceTier(modelID string) bool {
-	return normalizeKnownOpenAICodexModel(modelID) == "gpt-5.6-sol"
+	return isOpenAIGPT62Model(modelID) || normalizeKnownOpenAICodexModel(modelID) == "gpt-5.6-sol"
 }
 
 func configuredCodexGrokReasoningLevels(modelID string) []configuredCodexReasoningLevel {
@@ -636,6 +686,9 @@ func configuredCodexGPTReasoningLevels(modelID string) []configuredCodexReasonin
 		{Effort: "high", Description: "Greater reasoning depth for coding and agent tasks"},
 		{Effort: "xhigh", Description: "Extra-high reasoning depth for difficult tasks"},
 	}
+	if isOpenAIGPT61TerraModel(modelID) {
+		levels = append([]configuredCodexReasoningLevel{{Effort: "none", Description: "Respond without reasoning"}}, levels...)
+	}
 	normalized := getNormalizedCodexModel(modelID)
 	if isOpenAIGPT56Model(modelID) || isOpenAIGPT6Model(modelID) {
 		levels = append(levels, configuredCodexReasoningLevel{
@@ -643,7 +696,7 @@ func configuredCodexGPTReasoningLevels(modelID string) []configuredCodexReasonin
 			Description: "Maximum reasoning depth for complex tasks",
 		})
 	}
-	if isOpenAIGPT6AstraModel(modelID) || openai.IsGPT61SolModelSpelling(modelID) || normalized == "gpt-5.6-sol" || normalized == "gpt-5.6-terra" {
+	if isOpenAIGPT6AstraModel(modelID) || openai.IsGPT61SolModelSpelling(modelID) || isOpenAIGPT61TerraModel(modelID) || normalized == "gpt-5.6-sol" || normalized == "gpt-5.6-terra" {
 		levels = append(levels, configuredCodexReasoningLevel{
 			Effort:      "ultra",
 			Description: "Maximum reasoning with automatic task delegation",
@@ -719,7 +772,7 @@ func isOpenAICodexImageInputModel(modelID string) bool {
 
 func isOfficialOpenAICodexCatalogModel(modelID string) bool {
 	normalized := strings.ToLower(codexProviderQualifiedModelID(modelID))
-	if normalized == "" || isCodexDedicatedMediaModel(normalized) {
+	if normalized == "" || isCodexNonChatModel(normalized) {
 		return false
 	}
 	if strings.HasPrefix(normalized, "codex-") {
@@ -980,7 +1033,7 @@ func buildCodexModelsManifest(
 		if metadataModelID == "" {
 			metadataModelID = modelID
 		}
-		if isCodexDedicatedMediaModel(modelID) || isCodexDedicatedMediaModel(metadataModelID) {
+		if isCodexNonChatModel(modelID) || isCodexNonChatModel(metadataModelID) {
 			continue
 		}
 		seen[modelID] = struct{}{}
@@ -999,6 +1052,10 @@ func buildCodexModelsManifest(
 			descriptor.DisplayName = modelID
 			descriptor.Description = configuredCodexCustomDescription
 		}
+		if label := GatewayPickerModelName(modelID); label != modelID {
+			descriptor.DisplayName = label
+		}
+		descriptor.Priority = configuredCodexModelPriority + len(models)
 		encoded, err := json.Marshal(descriptor)
 		if err != nil {
 			return nil, err
@@ -1282,6 +1339,9 @@ func accountCodexModelSupportsImageInput(account *Account, upstreamModel string)
 	if account == nil {
 		return false
 	}
+	if auxiliaryImageBridgeEnabled(account, upstreamModel) {
+		return true
+	}
 	switch account.Platform {
 	case PlatformOpenAI, PlatformDeepseek, PlatformOpenCodeGo:
 		if metadata, ok := account.GetUpstreamModelMetadata(upstreamModel); ok {
@@ -1402,7 +1462,7 @@ func mergeConfiguredCodexModelsManifest(
 			continue
 		}
 		descriptor.Slug = strings.TrimSpace(descriptor.Slug)
-		if isCodexDedicatedMediaModel(descriptor.Slug) {
+		if isCodexNonChatModel(descriptor.Slug) {
 			changed = true
 			continue
 		}
@@ -1429,7 +1489,7 @@ func mergeConfiguredCodexModelsManifest(
 	}
 
 	for _, modelID := range configuredModels {
-		if isCodexDedicatedMediaModel(modelID) {
+		if isCodexNonChatModel(modelID) {
 			continue
 		}
 		if filterBySelection && !allowlist.Allows(modelID) {
@@ -1544,6 +1604,7 @@ func isRetryableCodexModelsManifestTransportError(err error) bool {
 	if errors.As(err, &dnsErr) {
 		return true
 	}
+	//nolint:staticcheck // The patched compatibility transport still returns this typed error.
 	var goAwayErr http2.GoAwayError
 	if errors.As(err, &goAwayErr) {
 		return true
@@ -2041,17 +2102,17 @@ func (s *OpenAIGatewayService) fetchCodexModelsManifestUpstream(ctx context.Cont
 				retryable: true,
 			}
 		}
-		body, err = adjustAPIKeyCodexModelsManifest(body, request.credentialAccount)
-		if err != nil {
-			return nil, &codexModelsManifestUpstreamError{
-				err: infraerrors.Newf(
-					http.StatusBadGateway,
-					"OPENAI_CODEX_MODELS_UPSTREAM_INVALID_MANIFEST",
-					"codex models manifest upstream could not be adjusted: %v",
-					err,
-				),
-				retryable: true,
-			}
+	}
+	body, err = adjustCodexModelsManifestForHostedWebSearch(body, request.credentialAccount)
+	if err != nil {
+		return nil, &codexModelsManifestUpstreamError{
+			err: infraerrors.Newf(
+				http.StatusBadGateway,
+				"OPENAI_CODEX_MODELS_UPSTREAM_INVALID_MANIFEST",
+				"codex models manifest upstream could not be adjusted: %v",
+				err,
+			),
+			retryable: true,
 		}
 	}
 	etag := response.upstreamETag
@@ -2062,7 +2123,7 @@ func (s *OpenAIGatewayService) fetchCodexModelsManifestUpstream(ctx context.Cont
 		upstreamSourceBody:           append([]byte(nil), upstreamBody...),
 		convertedFromOpenAIModelList: convertedFromOpenAIModelList,
 	}
-	if request.useAPIKeyUpstream && !bytes.Equal(body, upstreamBody) {
+	if !bytes.Equal(body, upstreamBody) {
 		manifest.ETag = codexModelsManifestBodyETag(body)
 	}
 	return manifest, nil
@@ -2079,19 +2140,18 @@ func CodexModelsManifestETag(body []byte) string {
 	return codexModelsManifestBodyETag(body)
 }
 
-var apiKeyCodexModelsWithoutResponsesLite = map[string]struct{}{
-	"gpt-6.1-sol":   {},
-	"gpt-6-astra":   {},
-	"gpt-5.6-sol":   {},
-	"gpt-5.6-terra": {},
-	"gpt-5.6-luna":  {},
+func codexModelUsesHostedWebSearch(modelID string) bool {
+	switch canonicalizeOpenAIModelAliasSpelling(modelID) {
+	case "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna":
+		return true
+	default:
+		return isOpenAIGPT6Model(modelID)
+	}
 }
 
-// adjustAPIKeyCodexModelsManifest prevents Codex from selecting Responses
-// Lite for custom API key providers. Those clients do not install web.run in
-// Lite mode, so the affected model manifests must advertise the full Responses
-// path. Return the original body when no targeted true value is present.
-func adjustAPIKeyCodexModelsManifest(body []byte, account *Account) ([]byte, error) {
+// Expose full Responses for models that support hosted web_search through the
+// gateway. A custom Codex provider in Lite mode omits that hosted tool.
+func adjustCodexModelsManifestForHostedWebSearch(body []byte, account *Account) ([]byte, error) {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return nil, fmt.Errorf("decode JSON object: %w", err)
@@ -2115,10 +2175,7 @@ func adjustAPIKeyCodexModelsManifest(body []byte, account *Account) ([]byte, err
 		if account != nil {
 			target = account.GetMappedModel(slug)
 		}
-		if isOpenAIGPT6AstraModel(target) {
-			target = "gpt-6-astra"
-		}
-		if _, targeted := apiKeyCodexModelsWithoutResponsesLite[target]; !targeted {
+		if !codexModelUsesHostedWebSearch(target) {
 			continue
 		}
 		var useResponsesLite bool
@@ -2251,7 +2308,7 @@ func (s *OpenAIGatewayService) CompleteAPIKeyCodexModelsManifestForClient(manife
 	if err != nil {
 		return err
 	}
-	body, err = adjustAPIKeyCodexModelsManifest(body, account)
+	body, err = adjustCodexModelsManifestForHostedWebSearch(body, account)
 	if err != nil {
 		return err
 	}

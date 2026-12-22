@@ -22,15 +22,64 @@ import (
 	"go.uber.org/zap"
 )
 
-// forwardResponsesViaRawChatCompletions serves /v1/responses clients through an
-// upstream that only supports /v1/chat/completions.
+const deepSeekChatPrefixCacheExtraKey = "deepseek_chat_prefix_cache"
+
+// Some DeepSeek relays report prefix cache usage through Chat Completions.
+// Keep native Responses for compaction and inputs that require its wire format.
+func shouldUseDeepSeekChatPrefixCache(c *gin.Context, account *Account, body []byte) bool {
+	if account == nil || account.Platform != PlatformDeepseek || account.Type != AccountTypeAPIKey ||
+		!account.IsAdaptiveAPIProtocol() || account.Extra[deepSeekChatPrefixCacheExtraKey] != true ||
+		isExplicitOpenAICompactContext(c) {
+		return false
+	}
+	cacheKey := gjson.GetBytes(body, "prompt_cache_key")
+	input := gjson.GetBytes(body, "input")
+	if cacheKey.Type != gjson.String || strings.TrimSpace(cacheKey.String()) == "" ||
+		gjson.GetBytes(body, "previous_response_id").Exists() || gjson.GetBytes(body, "context_management").Exists() ||
+		openAIJSONValueMayContainImageInput(input) || !canBridgeDeepSeekPrefixCacheTools(gjson.GetBytes(body, "tools")) {
+		return false
+	}
+	for _, item := range input.Array() {
+		switch item.Get("type").String() {
+		case "", "message", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output",
+			"tool_search_call", "tool_search_output":
+		case "additional_tools":
+			if !canBridgeDeepSeekPrefixCacheTools(item.Get("tools")) {
+				return false
+			}
+		case "reasoning":
+			if item.Get("encrypted_content").String() != "" &&
+				len(item.Get("summary").Array()) == 0 && len(item.Get("content").Array()) == 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func canBridgeDeepSeekPrefixCacheTools(tools gjson.Result) bool {
+	for _, tool := range tools.Array() {
+		switch tool.Get("type").String() {
+		case "function", "custom", "namespace", "tool_search":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// forwardResponsesViaRawChatCompletions serves /v1/responses clients using a
+// Chat Completions upstream.
 func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 	ctx context.Context,
 	c *gin.Context,
 	account *Account,
 	body []byte,
 	startTime time.Time,
-) (*OpenAIForwardResult, error) {
+) (result *OpenAIForwardResult, err error) {
+	defer func() { attachAuxiliaryVisionUsage(c, result) }()
 	var responsesReq apicompat.ResponsesRequest
 	if err := json.Unmarshal(body, &responsesReq); err != nil {
 		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
@@ -80,9 +129,6 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
-	reasoningEffort := extractOpenAIReasoningEffortFromBody(body, upstreamModel, billingModel, originalModel)
-	// 国产模型默认 effort 补充：需要 mappedModel 判定，推迟到 billingModel 算出之后。
-	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, body, billingModel)
 	chatReq.Model = upstreamModel
 	if clientStream {
 		chatReq.StreamOptions = &apicompat.ChatStreamOptions{IncludeUsage: true}
@@ -92,6 +138,13 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 	if err != nil {
 		return nil, fmt.Errorf("marshal chat completions fallback request: %w", err)
 	}
+
+	chatBody, err = prepareDomesticChatControls(chatBody, body, upstreamModel, "responses", account)
+	if err != nil {
+		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
+	}
+	reasoningEffort := extractOpenAIReasoningEffortFromBody(chatBody, upstreamModel, billingModel, originalModel)
 	chatBody, err = s.applyOpenAIFastPolicyToBody(ctx, account, upstreamModel, chatBody)
 	if err != nil {
 		var blocked *OpenAIFastBlockedError
@@ -134,6 +187,9 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 		}
 		return s.handleErrorResponse(ctx, resp, c, account, chatBody, billingModel)
 	}
+
+	upstreamModel = resolvePoolUpstreamModel(account, resp.Header, upstreamModel)
+	SetOpsUpstreamModel(c, upstreamModel)
 
 	if clientStream {
 		return s.streamChatCompletionsAsResponses(c, resp, originalModel, customTools, functionTools, toolSearch, namespaceTools, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
@@ -240,6 +296,9 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 	})
 
 	if scan.Err != nil {
+		if !clientDisconnected {
+			writeChatImageStreamError(c, http.StatusBadGateway, "upstream_error", "Upstream stream ended before completing the image request", state.ResponseID, originalModel)
+		}
 		return &OpenAIForwardResult{
 			RequestID:                   requestID,
 			UpstreamHeaders:             resp.Header,
@@ -309,7 +368,10 @@ func chatChunkStartsResponsesOutput(chunk *apicompat.ChatCompletionsChunk) bool 
 		return false
 	}
 	for _, choice := range chunk.Choices {
-		if choice.Delta.Content != nil || choice.Delta.ReasoningContent != nil || len(choice.Delta.ToolCalls) > 0 {
+		delta := choice.Delta
+		if (delta.Content != nil && *delta.Content != "") ||
+			(delta.ReasoningContent != nil && *delta.ReasoningContent != "") ||
+			len(delta.ToolCalls) > 0 {
 			return true
 		}
 	}

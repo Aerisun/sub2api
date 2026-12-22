@@ -21,7 +21,18 @@ export interface MonitorTimelinePoint {
   checked_at: string
 }
 
+export type CacheClient = 'codex' | 'claude_code' | 'claude_vscode' | 'retrieval'
+export interface MonitorCacheCheck {
+  status: 'hit' | 'miss' | 'error'
+  tool_ok?: boolean
+  read_tokens: number
+  checked_at: string
+  reason?: string
+}
+
 export interface UserMonitorView {
+  cache_checks?: Partial<Record<CacheClient, MonitorCacheCheck>>
+  api_mode?: 'chat_completions' | 'responses' | 'embeddings' | 'rerank'
   id: number
   name: string
   provider: Provider

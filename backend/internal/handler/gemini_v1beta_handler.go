@@ -429,23 +429,20 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 	}
 	defer inflightRelease()
 
-	// 3) select account (sticky session based on request body)
-	// 优先使用 Gemini CLI 的会话标识（privileged-user-id + tmp 目录哈希）
+	// Prefer explicit conversation IDs; Gemini CLI's stable identifier is a fallback.
+	clientSessionID := service.ExtractClientSessionID(c)
+	if clientSessionID == "" {
+		clientSessionID = extractGeminiCLISessionHash(c, body)
+	}
+	parsedReq, _ := service.ParseGatewayRequest(service.NewRequestBodyRef(body), domain.PlatformGemini)
+	if parsedReq != nil {
+		parsedReq.SessionContext = &service.SessionContext{
+			ClientIP: ip.GetClientIP(c), UserAgent: c.GetHeader("User-Agent"), APIKeyID: apiKey.ID,
+		}
+	}
 	sessionHash := ""
 	if cachedContentBinding == nil {
-		sessionHash = extractGeminiCLISessionHash(c, body)
-	}
-	if sessionHash == "" && cachedContentBinding == nil {
-		// Fallback: 使用通用的会话哈希生成逻辑（适用于其他客户端）
-		parsedReq, _ := service.ParseGatewayRequest(service.NewRequestBodyRef(body), domain.PlatformGemini)
-		if parsedReq != nil {
-			parsedReq.SessionContext = &service.SessionContext{
-				ClientIP:  ip.GetClientIP(c),
-				UserAgent: c.GetHeader("User-Agent"),
-				APIKeyID:  apiKey.ID,
-			}
-		}
-		sessionHash = h.gatewayService.GenerateSessionHash(parsedReq)
+		sessionHash = h.gatewayService.GenerateConversationHash(parsedReq, modelName, clientSessionID)
 	}
 	sessionKey := sessionHash
 	if sessionHash != "" {
@@ -472,7 +469,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 	var geminiPrefixHash string
 	var geminiSessionUUID string
 	var matchedDigestChain string
-	useDigestFallback := sessionBoundAccountID == 0 && cachedContentBinding == nil
+	useDigestFallback := sessionBoundAccountID == 0 && cachedContentBinding == nil && service.GeminiConversationID(parsedReq, clientSessionID) == ""
 
 	if useDigestFallback {
 		// 解析 Gemini 请求体
@@ -561,7 +558,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		if cachedContentExclusions != nil {
 			excludedAccountIDs = mergeAccountIDSets(cachedContentExclusions, fs.FailedAccountIDs)
 		}
-		selection, err := h.gatewayService.SelectAccountWithLoadAwareness(c.Request.Context(), apiKey.GroupID, sessionKey, modelName, excludedAccountIDs, "", int64(0)) // Gemini 不使用会话限制
+		selection, err := h.gatewayService.SelectAccountWithPoolWait(c.Request.Context(), apiKey.GroupID, sessionKey, modelName, excludedAccountIDs, "", int64(0)) // Gemini 不使用会话限制
 		if err == nil && cachedContentBinding != nil && selection.Account.ID != cachedContentBinding.AccountID {
 			if selection.Acquired && selection.ReleaseFunc != nil {
 				selection.ReleaseFunc()

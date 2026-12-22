@@ -93,7 +93,7 @@ func validateAPIMode(provider, apiMode string) error {
 	switch apiMode {
 	case MonitorAPIModeChatCompletions:
 		return nil
-	case MonitorAPIModeResponses:
+	case MonitorAPIModeResponses, MonitorAPIModeEmbeddings, MonitorAPIModeRerank:
 		if provider == "" || provider == MonitorProviderOpenAI {
 			return nil
 		}
@@ -114,7 +114,7 @@ func validateInterval(sec int) error {
 // validateJitter 校验 jitter_seconds（调度 ± 随机抖动）：
 // 非负，且 interval - jitter 不得低于最小检测间隔，防止随机偏移后实际间隔过短打爆上游。
 func validateJitter(jitterSec, intervalSec int) error {
-	if jitterSec < 0 || intervalSec-jitterSec < monitorMinIntervalSeconds {
+	if jitterSec < 0 || jitterSec > 3600 || intervalSec-jitterSec < monitorMinIntervalSeconds {
 		return ErrChannelMonitorInvalidJitter
 	}
 	return nil

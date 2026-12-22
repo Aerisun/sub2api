@@ -166,6 +166,49 @@ func TestGatewayCompositeRouteModelsAppearInBothCatalogs(t *testing.T) {
 	}
 }
 
+func TestGatewayModels_ClaudeCodeDiscoveryUsesEffectiveKeyModels(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const groupID int64 = 23
+	h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{
+		byGroup: map[int64][]service.Account{
+			groupID: {{
+				ID: 1, Platform: service.PlatformOpenAI,
+				Credentials: map[string]any{"model_mapping": map[string]any{
+					"gpt-6-sol": "gpt-6-sol", "gpt-6.3-astra": "gpt-6.3-astra",
+					"nemotron-3.5-embed-8b": "nemotron-3.5-embed-8b",
+				}},
+			}},
+		},
+	})
+	key := &service.APIKey{
+		Group: &service.Group{
+			ID: groupID, Platform: service.PlatformComposite,
+			ModelAllowlist: service.GroupModelAllowlist{Enabled: true, Models: []string{
+				"gpt-6-sol", "gpt-6.3-astra", "nemotron-3.5-embed-8b",
+			}},
+		},
+		AllowedModels: []string{"gpt-6.3-astra", "nemotron-3.5-embed-8b"},
+	}
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(string(middleware2.ContextKeyAPIKey), key)
+		c.Next()
+	}, middleware2.GroupModelAllowlist())
+	router.GET("/v1/models", h.Models)
+	req := httptest.NewRequest(http.MethodGet, "/v1/models?limit=1000", nil)
+	req.Header.Set(service.ClaudeCodeModelCatalogHeader, service.ClaudeCodeModelCatalogValue)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var response struct {
+		Data []claude.Model `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+	require.Len(t, response.Data, 1)
+	require.Equal(t, "sub2api-anthropic-gpt-6.3-astra", response.Data[0].ID)
+	require.Equal(t, "GPT-6.3 Astra", response.Data[0].DisplayName)
+}
+
 func TestDefaultModelIDsForCompositeIncludesAntigravityDefaults(t *testing.T) {
 	antigravityIDs := defaultModelIDsForPlatform(service.PlatformAntigravity)
 	require.NotEmpty(t, antigravityIDs)
@@ -339,17 +382,17 @@ func TestGatewayModels_UnmappedOpenAIAccountsSupplementMappedModels(t *testing.T
 		{
 			name:     "unmapped parent and Spark shadow retain defaults and aliases",
 			accounts: accounts,
-			want:     append(append([]string{}, subscriptionDefaults...), alias),
+			want:     append(append([]string{}, subscriptionDefaults...), alias, "image_generation", "web_search"),
 		},
 		{
 			name:     "unmapped API key account also contributes defaults",
 			accounts: append([]service.Account{{ID: 4, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey}}, accounts[1:]...),
-			want:     append(openai.DefaultModelIDs(), alias),
+			want:     append(openai.DefaultModelIDs(), alias, "image_generation", "web_search"),
 		},
 		{
 			name:     "unmapped accounts alone retain default response shape",
 			accounts: accounts[:1],
-			want:     subscriptionDefaults,
+			want:     append(append([]string{}, subscriptionDefaults...), "image_generation", "web_search"),
 		},
 		{
 			name:     "custom list can select defaults and aliases",
@@ -378,7 +421,7 @@ func TestGatewayModels_UnmappedOpenAIAccountsSupplementMappedModels(t *testing.T
 				Credentials: map[string]any{"model_mapping": map[string]any{"stale-model": "stale-model"}},
 				Extra:       map[string]any{"openai_passthrough": true},
 			}}, accounts[1:]...),
-			want: append(append([]string{}, subscriptionDefaults...), alias),
+			want: append(append([]string{}, subscriptionDefaults...), alias, "image_generation", "web_search"),
 		},
 		{
 			name:     "unmapped accounts from another platform do not add defaults",

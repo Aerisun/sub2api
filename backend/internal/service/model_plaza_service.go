@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 )
 
 // PlazaOfficialPricing 模型广场展示用的官方参考价（USD per token），与计费同源：
@@ -22,6 +25,7 @@ type PlazaOfficialPricing struct {
 // PlazaModel 模型广场中单个模型条目：按实收口径合成的展示定价 + 官方参考价。
 type PlazaModel struct {
 	Name            string
+	Detail          *domain.PublishedModelDetail
 	Platform        string
 	Pricing         *ChannelModelPricing
 	OfficialPricing *PlazaOfficialPricing
@@ -29,13 +33,21 @@ type PlazaModel struct {
 	LongContextBasis ContextPricingBasis
 	// TimePricing 计费会生效的分时倍率时段；无分时为 nil。
 	TimePricing *TimePricingSchedule
+	ToolName    string
+	Endpoint    string
+	ToolModels  []PlazaToolModel
+}
+
+type PlazaToolModel struct {
+	Name    string
+	Pricing *ChannelModelPricing
 }
 
 // PlazaGroup 模型广场中以分组为顶层的条目。
 //
 // 与 AvailableGroupRef 相比多了 Description 与 Models；Models 来自该分组关联渠道的
-// 支持模型（普通分组按分组平台隔离，Composite 分组展开关联渠道已配置的
-// 具体平台），与「可用渠道」页口径一致。
+// 支持模型（普通分组按分组平台隔离，Composite 分组展开具体平台）和分组白名单内
+// 单独定价的模型。
 type PlazaGroup struct {
 	ID                 int64
 	Name               string
@@ -63,7 +75,7 @@ type PlazaGroup struct {
 
 // ModelPlazaService 聚合模型广场数据。
 //
-// 模型枚举来自渠道配置；token 模型的展示单价与阶梯由 BillingService 的阶梯表
+// 模型枚举来自渠道与明确配置了白名单的分组；token 模型的展示单价与阶梯由 BillingService 的阶梯表
 // 查询给出（与扣费走同一条解析链与计费函数），图片/按次模型沿用渠道/分组档位价。
 type ModelPlazaService struct {
 	channelRepo    ChannelRepository
@@ -92,8 +104,7 @@ func NewModelPlazaService(
 
 // ListGroups 返回模型广场数据：每个活跃分组附带其可用模型与定价。
 //
-// 模型枚举口径与 ListAvailable 一致（Active 渠道、SupportedModels ∪ 全局定价回落、
-// 平台隔离），仅把顶层从渠道换成分组：
+// 模型枚举以 Active 渠道的 SupportedModels 为基础，再加上分组内已列入白名单且独立定价的模型：
 //   - 渠道按 lower(name) 排序后遍历，保证同名模型去重结果确定；
 //   - 同分组同名模型「先见者胜」，仅当已存条目无定价而新条目有定价时升级替换；
 //   - token 模型的单价与阶梯按实收口径合成（见 ResolveContextPricingSchedule），
@@ -149,8 +160,46 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 		platform string
 		name     string
 	}
-	// modelIdx[groupID][platform+modelName] = index into byGroup[groupID].Models
+	// modelIdx[groupID][platform+modelName] indexes the group's public cards.
 	modelIdx := make(map[int64]map[modelKey]int, len(groups))
+	appendModels := func(gid int64, models []SupportedModel) {
+		pg, ok := byGroup[gid]
+		if !ok {
+			return
+		}
+		group := groupEnt[gid]
+		idx := modelIdx[gid]
+		if idx == nil {
+			idx = make(map[modelKey]int, len(models))
+			modelIdx[gid] = idx
+		}
+		for _, m := range models {
+			if !group.ModelAllowlist.Allows(m.Name) &&
+				!(slices.Contains(ToolVisionModels, m.Name) && group.ModelAllowlist.Allows(ToolImageRecognition)) {
+				continue
+			}
+			if pg.Platform == PlatformComposite {
+				if !isConcreteRequestPlatform(m.Platform) {
+					continue
+				}
+			} else if m.Platform != pg.Platform {
+				continue
+			}
+			key := modelKey{platform: m.Platform, name: m.Name}
+			if at, seen := idx[key]; seen {
+				if pg.Models[at].Pricing == nil && m.Pricing != nil {
+					pg.Models[at].Pricing = m.Pricing
+				}
+				continue
+			}
+			idx[key] = len(pg.Models)
+			entry := PlazaModel{Name: m.Name, Platform: m.Platform, Pricing: m.Pricing}
+			if detail := group.ModelAllowlist.ModelDetail(m.Name); detail != (domain.PublishedModelDetail{}) {
+				entry.Detail = &detail
+			}
+			pg.Models = append(pg.Models, entry)
+		}
+	}
 	for i := range channels {
 		ch := &channels[i]
 		if ch.Status != StatusActive {
@@ -159,42 +208,25 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 		ch.normalizeBillingModelSource()
 		supported := ch.SupportedModels()
 		fillGlobalPricingFallback(s.pricingService, supported)
-
 		for _, gid := range ch.GroupIDs {
-			pg, ok := byGroup[gid]
-			if !ok {
-				continue
-			}
-			idx := modelIdx[gid]
-			if idx == nil {
-				idx = make(map[modelKey]int, len(supported))
-				modelIdx[gid] = idx
-			}
-			for j := range supported {
-				m := supported[j]
-				if pg.Platform == PlatformComposite {
-					if !isConcreteRequestPlatform(m.Platform) {
-						continue
-					}
-				} else if m.Platform != pg.Platform {
-					continue
+			appendModels(gid, supported)
+		}
+	}
+	for _, gid := range order {
+		group := groupEnt[gid]
+		if !group.ModelAllowlist.Enabled {
+			continue
+		}
+		var published []SupportedModel
+		for k := range group.ModelPricing {
+			price := &group.ModelPricing[k]
+			for _, name := range price.Models {
+				if _, wildcard := splitWildcardSuffix(name); !wildcard && group.ModelAllowlist.Allows(name) {
+					published = append(published, SupportedModel{Name: name, Platform: price.Platform, Pricing: price})
 				}
-				key := modelKey{platform: m.Platform, name: m.Name}
-				if at, seen := idx[key]; seen {
-					// 先见者胜；仅当已存条目无定价而新条目有定价时升级。
-					if pg.Models[at].Pricing == nil && m.Pricing != nil {
-						pg.Models[at].Pricing = m.Pricing
-					}
-					continue
-				}
-				idx[key] = len(pg.Models)
-				pg.Models = append(pg.Models, PlazaModel{
-					Name:     m.Name,
-					Platform: m.Platform,
-					Pricing:  m.Pricing,
-				})
 			}
 		}
+		appendModels(gid, published)
 	}
 
 	officialMemo := make(map[string]*PlazaOfficialPricing)
@@ -215,6 +247,10 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 			s.fillDisplayPricing(ctx, &pg.Models[j], g)
 			pg.Models[j].OfficialPricing = s.lookupOfficialPricing(ctx, pg.Models[j].Name, officialMemo)
 		}
+		pg.Models = s.standardToolEntries(pg.Models, g)
+		if len(pg.Models) == 0 {
+			continue
+		}
 		out = append(out, *pg)
 	}
 
@@ -227,12 +263,74 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 	return out, nil
 }
 
+// Keep provider image models internal. Public tools use the exact prices of
+// their backing operation, including the dedicated Codex search billing rule.
+func (s *ModelPlazaService) standardToolEntries(models []PlazaModel, group *Group) []PlazaModel {
+	byName := make(map[string]PlazaModel, len(models))
+	out := make([]PlazaModel, 0, len(models)+3)
+	for _, model := range models {
+		byName[model.Name] = model
+		if !strings.HasPrefix(strings.ToLower(model.Name), "gpt-image-") &&
+			!slices.Contains(ToolVisionModels, model.Name) &&
+			model.Name != ToolImageGeneration && model.Name != ToolImageRecognition && model.Name != ToolWebSearch {
+			out = append(out, model)
+		}
+	}
+	appendTool := func(name string, source PlazaModel) {
+		if !group.ModelAllowlist.Allows(name) {
+			return
+		}
+		source.Name, source.ToolName, source.Endpoint = name, name, "/v1/tools/"+name
+		source.OfficialPricing = nil
+		if source.Pricing != nil {
+			price := *source.Pricing
+			price.Models = []string{name}
+			source.Pricing = &price
+		}
+		out = append(out, source)
+	}
+	for _, name := range ToolImageModels {
+		if model, ok := byName[name]; ok {
+			for _, imageModel := range ToolImageModels {
+				if option, found := byName[imageModel]; found {
+					model.ToolModels = append(model.ToolModels, PlazaToolModel{Name: imageModel, Pricing: option.Pricing})
+				}
+			}
+			appendTool(ToolImageGeneration, model)
+			break
+		}
+	}
+	for _, visionModel := range ToolVisionModels {
+		if model, ok := byName[visionModel]; ok {
+			price := imageRecognitionUnitPrice(group)
+			model.Pricing = &ChannelModelPricing{Platform: PlatformOpenAI, Models: []string{ToolImageRecognition}, BillingMode: BillingModeImage, PerRequestPrice: &price}
+			model.LongContextBasis, model.TimePricing = "", nil
+			appendTool(ToolImageRecognition, model)
+			break
+		}
+	}
+	for _, name := range ToolSearchModels {
+		if _, ok := byName[name]; ok {
+			price := (&BillingService{}).CalculateWebSearchCost(1, group.WebSearchPricePerCall, 1).TotalCost
+			appendTool(ToolWebSearch, PlazaModel{Platform: PlatformOpenAI, Pricing: &ChannelModelPricing{Platform: PlatformOpenAI, Models: []string{ToolWebSearch}, BillingMode: BillingModePerRequest, PerRequestPrice: &price}})
+			break
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
 // fillDisplayPricing 把模型的展示定价换成实收口径：
 // token 模型取计费阶梯表（单价与档位均由真实计费函数得出），
 // 图片/按次模型（或阶梯表不可用时）沿用渠道定价与分组图片档位价。
 func (s *ModelPlazaService) fillDisplayPricing(ctx context.Context, m *PlazaModel, g *Group) {
 	if groupPricing := matchGroupModelPricing(g, m.Name); groupPricing != nil {
 		m.Pricing = groupPricing
+		// Billing uses a model's group image card before the generic group
+		// resolution prices. Preserve that same precedence in the plaza.
+		if groupPricing.BillingMode == BillingModeImage {
+			return
+		}
 	}
 	if s.billingService != nil && s.resolver != nil {
 		sched, err := s.billingService.ResolveContextPricingSchedule(ctx, s.resolver, ContextPricingScheduleInput{

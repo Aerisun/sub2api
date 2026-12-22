@@ -258,6 +258,9 @@ func isOpenAIContextWindowError(upstreamMsg string, upstreamBody []byte) bool {
 		if lower == "" {
 			return false
 		}
+		if strings.HasPrefix(lower, "prompt is too long") {
+			return true
+		}
 		if strings.Contains(lower, "context_too_large") || strings.Contains(lower, "context_length_exceeded") {
 			return true
 		}
@@ -316,7 +319,8 @@ func (s *OpenAIGatewayService) shouldFailoverOpenAIUpstreamResponse(account *Acc
 	if hit, _, _ := detectOpenAICyberPolicy(upstreamBody); hit {
 		return false
 	}
-	if isOpenAIContextWindowError(upstreamMsg, upstreamBody) {
+	if isOpenAIContextWindowError(upstreamMsg, upstreamBody) ||
+		isCNProviderRequestPrechargeError(account, statusCode, upstreamBody) {
 		return false
 	}
 	if isOpenAIHTTPUpstreamAccessStateError(statusCode, upstreamMsg, upstreamBody) {
@@ -636,6 +640,9 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 	}
 	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 	logOpenAIInstructionsRequiredDebug(ctx, c, account, resp.StatusCode, upstreamMsg, requestBody, body)
+	if err := writeCNProviderPrechargeError(c, account, resp.StatusCode, body, writeChatCompletionsError); err != nil {
+		return nil, err
+	}
 
 	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
 		logger.LegacyPrintf("service.openai_gateway",
@@ -824,6 +831,16 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 // the compat paths (Chat Completions and Anthropic Messages).
 type compatErrorWriter func(c *gin.Context, statusCode int, errType, message string)
 
+func writeCNProviderPrechargeError(c *gin.Context, account *Account, statusCode int, body []byte, writeError compatErrorWriter) error {
+	if !isCNProviderRequestPrechargeError(account, statusCode, body) {
+		return nil
+	}
+	const message = "The upstream balance cannot cover this request. Reduce the context or maximum output tokens and try again."
+	MarkResponseCommitted(c)
+	writeError(c, http.StatusPaymentRequired, "billing_error", message)
+	return fmt.Errorf("upstream precharge failed: insufficient balance for this request")
+}
+
 // handleCompatErrorResponse is the shared non-failover error handler for the
 // Chat Completions and Anthropic Messages compat paths. It mirrors the logic of
 // handleErrorResponse (passthrough rules, ShouldHandleErrorCode, rate-limit
@@ -884,6 +901,9 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 		upstreamDetail = truncateString(string(body), maxBytes)
 	}
 	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
+	if err := writeCNProviderPrechargeError(c, account, resp.StatusCode, body, writeError); err != nil {
+		return nil, err
+	}
 
 	// Apply error passthrough rules
 	if status, errType, errMsg, matched := applyErrorPassthroughRule(

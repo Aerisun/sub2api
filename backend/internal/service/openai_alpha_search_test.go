@@ -19,6 +19,42 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestWithOpenAIWebSearchSources(t *testing.T) {
+	for _, test := range []struct {
+		name, body, want string
+	}{
+		{
+			name: "keep cached search and existing include",
+			body: `{"tools":[{"type":"web_search","external_web_access":false}],"include":["reasoning.encrypted_content"]}`,
+			want: `{"tools":[{"type":"web_search","external_web_access":false}],"include":["reasoning.encrypted_content","web_search_call.action.sources"]}`,
+		},
+		{
+			name: "add include for preview",
+			body: `{"tools":[{"type":"web_search_preview"}]}`,
+			want: `{"tools":[{"type":"web_search_preview"}],"include":["web_search_call.action.sources"]}`,
+		},
+		{
+			name: "leave a client tool alone",
+			body: `{"tools":[{"type":"function","name":"web_search"}]}`,
+		},
+		{
+			name: "leave disabled tool choice alone",
+			body: `{"tools":[{"type":"web_search"}],"tool_choice":"none"}`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := []byte(test.body)
+			got := withOpenAIWebSearchSources(body)
+			if test.want == "" {
+				require.Equal(t, body, got)
+				return
+			}
+			require.JSONEq(t, test.want, string(got))
+			require.Equal(t, got, withOpenAIWebSearchSources(got))
+		})
+	}
+}
+
 type alphaSearchAccountStateRepo struct {
 	AccountRepository
 	setErrorCalls int

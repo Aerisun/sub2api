@@ -116,12 +116,12 @@ backend/.installed
 # ===================
 # 其他
 # ===================
-tests
+/tests/
 !deploy/tests/
 !deploy/tests/**
 CLAUDE.md
 .claude
-scripts
+/scripts/
 !backend/scripts/
 !backend/scripts/resolve-version.sh
 .code-review-state
@@ -139,6 +139,7 @@ docs/*
 !docs/ASYNC_IMAGE_TASKS.md
 !docs/BATCH_IMAGE_MVP.md
 !docs/COMPOSITE_GROUPS.md
+!docs/MODEL_RELEASE.md
 !docs/PLUGIN_DEVELOPMENT.md
 !docs/channel-monitor-v2-safe-defaults.md
 !docs/codex-credits.md
@@ -161,3 +162,52 @@ issues/
 .vite/
 # 本地闭源插件开发目录及构建产物不进入 Sub2API 仓库
 /plugins/
+
+# Live Aerisun deployment: templates and source are versioned; private state is backed up encrypted.
+/secrets/
+/data/
+/backups/
+/var/
+/bin/
+/runtime/
+/runtime-redis/
+/postgres_data/
+/postgres_socket/
+/redis_data/
+/backend-customizations/
+/frontend-customizations/
+/build-*/
+/deployment/private/
+/deployment/generated/
+/admin-login.txt
+/example-api-key.txt
+/.runtime.env
+/nginx.conf
+/nginx.pid
+/redis.conf
+/tunnel/keys/
+/tunnel/known_hosts
+/frontend/node_modules
+/chat-ui/node_modules
+/frontend/public/chat-ui/
+/inference/*/bin/
+/inference/*/models/
+/inference/*/runtime/
+/inference/*/artifacts/
+/inference/*/build-*/
+/inference/*/source/
+__pycache__/
+*.py[cod]
+*.sqlite3*
+*.rdb
+*.age
+*.tar.gz
+*.dump
+
+# Component scripts and tests are source; only top-level scratch directories are ignored.
+!/inference/embedding/config.example.env
+!/inference/embedding/config.pool.example.env
+
+# Keep bytecode out of the explicitly included test directories.
+__pycache__/
+*.py[cod]

@@ -1012,6 +1012,9 @@ type GatewayConfig struct {
 	GeminiCachedContentMaxTTLSeconds int `mapstructure:"gemini_cached_content_max_ttl_seconds"`
 	// ConnectionPoolIsolation: 上游连接池隔离策略（proxy/account/account_proxy）
 	ConnectionPoolIsolation string `mapstructure:"connection_pool_isolation"`
+	// Optional verified egress generations, keyed by proxy URL. New requests
+	// retire outdated transports while existing responses finish normally.
+	ProxyRouteStateFile string `mapstructure:"proxy_route_state_file"`
 	// ForceCodexCLI: 强制将 OpenAI `/v1/responses` 请求按 Codex CLI 处理。
 	// 用于网关未透传/改写 User-Agent 时的兼容兜底（默认关闭，避免影响其他客户端）。
 	ForceCodexCLI bool `mapstructure:"force_codex_cli"`
@@ -1191,6 +1194,8 @@ type GatewayLiveConfig struct {
 type GatewayOpenAIHTTP2Config struct {
 	// Enabled: 是否启用 OpenAI HTTP/2 优先策略
 	Enabled bool `mapstructure:"enabled"`
+	// IdleConnTimeoutSeconds: H2-only warm connection retention; 0 inherits the generic limit.
+	IdleConnTimeoutSeconds int `mapstructure:"idle_conn_timeout_seconds"`
 	// AllowProxyFallbackToHTTP1: HTTP/HTTPS 代理出现明确 H2 兼容错误时，临时回退 HTTP/1.1
 	AllowProxyFallbackToHTTP1 bool `mapstructure:"allow_proxy_fallback_to_http1"`
 	// FallbackErrorThreshold: 回退窗口内累计多少次兼容错误后触发回退
@@ -1417,6 +1422,9 @@ type GatewayOpenAISchedulerConfig struct {
 
 // GatewayUsageRecordConfig 使用量记录异步队列配置
 type GatewayUsageRecordConfig struct {
+	// ExcludedAPIKeyIDs suppresses usage log writes for server-managed keys.
+	// Billing, quota enforcement and channel-monitor results remain independent.
+	ExcludedAPIKeyIDs []int64 `mapstructure:"excluded_api_key_ids"`
 	// WorkerCount: worker 初始数量（自动扩缩容开启时作为初始并发上限）
 	WorkerCount int `mapstructure:"worker_count"`
 	// QueueSize: 队列容量（有界）
@@ -1700,12 +1708,15 @@ type TurnstileConfig struct {
 }
 
 type DefaultConfig struct {
-	AdminEmail      string  `mapstructure:"admin_email"`
-	AdminPassword   string  `mapstructure:"admin_password"`
-	UserConcurrency int     `mapstructure:"user_concurrency"`
-	UserBalance     float64 `mapstructure:"user_balance"`
-	APIKeyPrefix    string  `mapstructure:"api_key_prefix"`
-	RateMultiplier  float64 `mapstructure:"rate_multiplier"`
+	AdminEmail               string  `mapstructure:"admin_email"`
+	AdminPassword            string  `mapstructure:"admin_password"`
+	UserConcurrency          int     `mapstructure:"user_concurrency"`
+	UserOpenAIConcurrency    int     `mapstructure:"user_openai_concurrency"`
+	UserAllowedGroups        []int64 `mapstructure:"user_allowed_groups"`
+	UserRestrictPublicGroups bool    `mapstructure:"user_restrict_public_groups"`
+	UserBalance              float64 `mapstructure:"user_balance"`
+	APIKeyPrefix             string  `mapstructure:"api_key_prefix"`
+	RateMultiplier           float64 `mapstructure:"rate_multiplier"`
 }
 
 type RateLimitConfig struct {
@@ -2337,6 +2348,9 @@ func setDefaults() {
 	viper.SetDefault("default.admin_email", "")
 	viper.SetDefault("default.admin_password", "")
 	viper.SetDefault("default.user_concurrency", 5)
+	viper.SetDefault("default.user_openai_concurrency", 0)
+	viper.SetDefault("default.user_allowed_groups", []int64{})
+	viper.SetDefault("default.user_restrict_public_groups", false)
 	viper.SetDefault("default.user_balance", 0)
 	viper.SetDefault("default.api_key_prefix", "sk-")
 	viper.SetDefault("default.rate_multiplier", 1.0)
@@ -2500,6 +2514,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.openai_ws.scheduler_score_weights.session_sticky", 3.0)
 	// OpenAI HTTP upstream protocol strategy
 	viper.SetDefault("gateway.openai_http2.enabled", true)
+	viper.SetDefault("gateway.openai_http2.idle_conn_timeout_seconds", 0)
 	viper.SetDefault("gateway.openai_http2.allow_proxy_fallback_to_http1", true)
 	viper.SetDefault("gateway.openai_http2.fallback_error_threshold", 2)
 	viper.SetDefault("gateway.openai_http2.fallback_window_seconds", 60)
@@ -2536,6 +2551,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.gemini_debug_response_headers", false)
 	viper.SetDefault("gateway.gemini_cached_content_max_ttl_seconds", 86400)
 	viper.SetDefault("gateway.connection_pool_isolation", ConnectionPoolIsolationAccountProxy)
+	viper.SetDefault("gateway.proxy_route_state_file", "")
 	// HTTP 上游连接池配置（针对 5000+ 并发用户优化）
 	viper.SetDefault("gateway.max_idle_conns", 2560)          // 最大空闲连接总数（高并发场景可调大）
 	viper.SetDefault("gateway.max_idle_conns_per_host", 120)  // 每主机最大空闲连接（HTTP/2 场景默认）
@@ -2570,6 +2586,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.scheduling.outbox_lag_rebuild_failures", 3)
 	viper.SetDefault("gateway.scheduling.outbox_backlog_rebuild_rows", 10000)
 	viper.SetDefault("gateway.scheduling.full_rebuild_interval_seconds", 300)
+	viper.SetDefault("gateway.usage_record.excluded_api_key_ids", []int64{})
 	viper.SetDefault("gateway.usage_record.worker_count", 128)
 	viper.SetDefault("gateway.usage_record.queue_size", 16384)
 	viper.SetDefault("gateway.usage_record.task_timeout_seconds", 5)
@@ -2713,6 +2730,17 @@ func setEnvReachableDefaults() {
 func (c *Config) Validate() error {
 	if c.Gateway.MinOutputTokens < 16 {
 		return fmt.Errorf("gateway.min_output_tokens must be at least 16")
+	}
+	if c.Default.UserOpenAIConcurrency < 0 {
+		return fmt.Errorf("default.user_openai_concurrency must be non-negative")
+	}
+	for _, groupID := range c.Default.UserAllowedGroups {
+		if groupID <= 0 {
+			return fmt.Errorf("default.user_allowed_groups must contain positive group IDs")
+		}
+	}
+	if c.Default.UserRestrictPublicGroups && len(c.Default.UserAllowedGroups) == 0 {
+		return fmt.Errorf("default.user_restrict_public_groups requires at least one allowed group")
 	}
 	forwardedClientIPHeaders, err := NormalizeForwardedClientIPHeaders(c.Security.ForwardedClientIPHeaders)
 	if err != nil {
@@ -3581,6 +3609,9 @@ func (c *Config) Validate() error {
 	if c.Gateway.OpenAIWS.StickyPreviousResponseTTLSeconds < 0 {
 		return fmt.Errorf("gateway.openai_ws.sticky_previous_response_ttl_seconds must be non-negative")
 	}
+	if c.Gateway.OpenAIHTTP2.IdleConnTimeoutSeconds < 0 || c.Gateway.OpenAIHTTP2.IdleConnTimeoutSeconds > 900 {
+		return fmt.Errorf("gateway.openai_http2.idle_conn_timeout_seconds must be between 0 and 900")
+	}
 	if c.Gateway.OpenAIHTTP2.FallbackErrorThreshold < 0 {
 		return fmt.Errorf("gateway.openai_http2.fallback_error_threshold must be non-negative")
 	}
@@ -3630,6 +3661,11 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.MaxLineSize != 0 && c.Gateway.MaxLineSize < 1024*1024 {
 		return fmt.Errorf("gateway.max_line_size must be at least 1MB")
+	}
+	for _, id := range c.Gateway.UsageRecord.ExcludedAPIKeyIDs {
+		if id <= 0 {
+			return fmt.Errorf("gateway.usage_record.excluded_api_key_ids must contain positive API key IDs")
+		}
 	}
 	if c.Gateway.UsageRecord.WorkerCount <= 0 {
 		return fmt.Errorf("gateway.usage_record.worker_count must be positive")

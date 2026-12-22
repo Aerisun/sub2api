@@ -51,6 +51,48 @@ func (s compositeRouteRepoStub) DeleteByGroup(ctx context.Context, groupID int64
 	return nil
 }
 
+func TestClaudeCodeDiscoveryModelUsesCanonicalRoutingAndPermissions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	group := &service.Group{ID: 1, Platform: service.PlatformComposite,
+		ModelAllowlist: service.GroupModelAllowlist{Enabled: true, Models: []string{"gpt-6-sol", "claude-sonnet-5-5"}}}
+	router.Use(func(c *gin.Context) {
+		c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{
+			GroupID: &group.ID, Group: group, AllowedModels: []string{"gpt-6-sol"},
+		})
+		c.Next()
+	}, servermiddleware.GroupModelAllowlist(), compositeTargetPlatformMiddleware(nil))
+	handle := func(c *gin.Context) {
+		public, ok := service.RequestedPublicModelFromContext(c.Request.Context())
+		require.True(t, ok)
+		require.Equal(t, "gpt-6-sol", public)
+		body, err := io.ReadAll(c.Request.Body)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"model":"gpt-6-sol","messages":[]}`, string(body))
+		c.Status(http.StatusNoContent)
+	}
+	router.POST("/v1/messages", handle)
+	router.POST("/v1/messages/count_tokens", handle)
+	router.POST("/v1/responses", handle)
+	for _, test := range []struct {
+		path   string
+		model  string
+		status int
+	}{
+		{"/v1/messages", "sub2api-anthropic-gpt-6-sol", http.StatusNoContent},
+		{"/v1/messages/count_tokens", "sub2api-anthropic-gpt-6-sol", http.StatusNoContent},
+		{"/v1/messages", "sub2api-anthropic-claude-sonnet-5-5", http.StatusNotFound},
+		{"/v1/responses", "sub2api-anthropic-gpt-6-sol", http.StatusNotFound},
+	} {
+		body := strings.NewReader(`{"model":"` + test.model + `","messages":[]}`)
+		req := httptest.NewRequest(http.MethodPost, test.path, body)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, test.status, rec.Code, "%s %s", test.path, test.model)
+	}
+}
+
 func TestCompositeTargetPlatformMiddlewareResolvesModelAndRestoresBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

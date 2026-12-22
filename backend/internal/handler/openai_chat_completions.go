@@ -76,6 +76,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		return
 	}
 	reqModel := modelResult.String()
+	if rejectRealtimeTextModel(c, reqModel, h.errorResponse) {
+		return
+	}
 	ensureCompositeTargetPlatform(c, apiKey, reqModel)
 	if !openAICompatibleTextTargetAllowed(c, apiKey, reqModel) {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Model is not supported by this OpenAI-compatible endpoint for composite groups")
@@ -283,6 +286,10 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		submitChatUsage := func(res *service.OpenAIForwardResult) {
 			if res == nil {
 				return
+			}
+			res.ImageRecognition = c.GetInt("standard_tool.image_recognition_count") > 0
+			if res.ImageRecognition && err == nil {
+				res.ImageRecognitionCount = c.GetInt("standard_tool.image_recognition_count")
 			}
 			stampOpenAIRequestedReasoningEffort(res, c)
 			userAgent := c.GetHeader("User-Agent")

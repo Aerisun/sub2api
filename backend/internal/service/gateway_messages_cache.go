@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,35 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
+
+// A translated Responses/Chat request normally has no Claude breakpoints.
+// Set one at the last user turn so the next turn can reuse its prefix. Respect
+// explicit controls (including root-level controls and the client's TTL).
+func ensureClaudeCacheBreakpoint(body []byte) []byte {
+	if bytes.Contains(body, []byte(`"cache_control"`)) {
+		return body
+	}
+	messages := gjson.GetBytes(body, "messages").Array()
+	idx := len(messages) - 1
+	if idx < 0 || messages[idx].Get("role").String() != "user" {
+		return body
+	}
+	content := messages[idx].Get("content")
+	if content.IsArray() {
+		blocks := content.Array()
+		if len(blocks) == 0 {
+			return body
+		}
+		switch blocks[len(blocks)-1].Get("type").String() {
+		case "text", "tool_result", "image", "document":
+		default:
+			return body
+		}
+	} else if content.Type != gjson.String || content.Str == "" {
+		return body
+	}
+	return injectCacheControlOnLastContentBlock(body, idx, &messages[idx])
+}
 
 // stripMessageCacheControl 移除 $.messages[*].content[*].cache_control。
 // 与 Parrot _strip_message_cache_control 语义一致。

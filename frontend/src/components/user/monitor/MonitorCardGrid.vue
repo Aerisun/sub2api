@@ -2,7 +2,7 @@
   <div>
     <div
       v-if="loading && items.length === 0"
-      class="grid gap-5 grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
+      class="monitor-grid grid gap-5"
     >
       <div
         v-for="i in 6"
@@ -17,7 +17,8 @@
           </div>
           <div class="h-6 w-16 rounded-full bg-gray-200 dark:bg-dark-700"></div>
         </div>
-        <div class="mt-5 grid grid-cols-2 gap-2">
+        <div class="mt-5 grid grid-cols-3 gap-2">
+          <div class="h-16 rounded-xl bg-gray-100 dark:bg-dark-900/40"></div>
           <div class="h-16 rounded-xl bg-gray-100 dark:bg-dark-900/40"></div>
           <div class="h-16 rounded-xl bg-gray-100 dark:bg-dark-900/40"></div>
         </div>
@@ -33,7 +34,7 @@
 
     <div
       v-else
-      class="grid gap-5 grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
+      class="monitor-grid grid gap-5"
     >
       <MonitorCard
         v-for="item in items"
@@ -79,3 +80,9 @@ function resolveAvailability(item: UserMonitorView): number | null {
   return props.window === '15d' ? primary.availability_15d ?? null : primary.availability_30d ?? null
 }
 </script>
+
+<style scoped>
+.monitor-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(332px, calc((100% - 60px) / 4))), 1fr));
+}
+</style>

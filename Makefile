@@ -1,6 +1,8 @@
-.PHONY: build build-backend build-frontend test test-backend test-frontend test-frontend-critical
+.PHONY: build build-backend build-frontend build-chat-ui test test-backend test-frontend test-frontend-critical
 
 FRONTEND_CRITICAL_VITEST := \
+	src/composables/__tests__/useRoutePrefetch.spec.ts \
+	src/views/auth/__tests__/LoginView.spec.ts \
 	src/i18n/__tests__/localeKeyCompleteness.spec.ts \
 	src/api/__tests__/client.spec.ts \
 	src/api/__tests__/tokenRefresh.spec.ts \
@@ -40,8 +42,11 @@ build-backend:
 	@$(MAKE) -C backend build
 
 # 编译前端（需要已安装依赖）
-build-frontend:
+build-frontend: build-chat-ui
 	@pnpm --dir frontend run build
+
+build-chat-ui:
+	@pnpm --dir chat-ui run build
 
 # 运行测试（后端 + 前端）
 test: test-backend test-frontend

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,70 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
+
+type openAIChatHTTP2ResetFixture struct {
+	httpUpstreamRecorder
+	reset error
+}
+
+func (u *openAIChatHTTP2ResetFixture) Do(req *http.Request, proxyURL string, accountID int64, concurrency int) (*http.Response, error) {
+	u.err = nil
+	if len(u.requests) == 0 {
+		u.err = u.reset
+	}
+	return u.httpUpstreamRecorder.Do(req, proxyURL, accountID, concurrency)
+}
+
+func TestForwardAsChatCompletions_RecoversBufferedHTTP2PeerReset(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, stream := range []bool{false, true} {
+		name, streamValue := "buffered", "false"
+		if stream {
+			name, streamValue = "streaming", "true"
+		}
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			body := []byte(`{"model":"gpt-6.2-sol","messages":[{"role":"user","content":"Reply with OK"}],"stream":` + streamValue + `}`)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+			upstream := &openAIChatHTTP2ResetFixture{
+				reset: &url.Error{Op: "Post", URL: chatgptCodexURL, Err: errors.New("stream error: stream ID 31; PROTOCOL_ERROR; received from peer")},
+				httpUpstreamRecorder: httpUpstreamRecorder{resp: &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(`data: {"type":"response.completed","response":{"id":"resp_protocol_retry","model":"gpt-6.2-sol","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":18,"output_tokens":6,"input_tokens_details":{"cached_tokens":3}}}}` + "\n\n")),
+				}},
+			}
+			proxyID := int64(1)
+			account := &Account{
+				ID: 91, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 1,
+				ProxyID: &proxyID, Proxy: &Proxy{Protocol: "http", Host: "127.0.0.1", Port: 8080},
+				Credentials: map[string]any{"access_token": "fixture-token", "chatgpt_account_id": "fixture-account"},
+			}
+			svc := &OpenAIGatewayService{httpUpstream: upstream, cfg: &config.Config{
+				Gateway: config.GatewayConfig{OpenAIHTTP2: config.GatewayOpenAIHTTP2Config{Enabled: true, AllowProxyFallbackToHTTP1: true}},
+			}}
+			result, err := svc.ForwardAsChatCompletions(c.Request.Context(), c, account, body, "fixture-cache", "")
+			if stream {
+				require.Error(t, err)
+				require.Len(t, upstream.requests, 1)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, upstream.requests, 2)
+			first, second := upstream.requests[0], upstream.requests[1]
+			require.Equal(t, HTTPUpstreamProfileOpenAI, HTTPUpstreamProfileFromContext(first.Context()))
+			require.Equal(t, HTTPUpstreamProfileOpenAIHTTP1, HTTPUpstreamProfileFromContext(second.Context()))
+			require.Equal(t, first.Header, second.Header)
+			require.Equal(t, first.URL, second.URL)
+			require.Equal(t, account.Proxy.URL(), upstream.lastProxyURL)
+			require.Equal(t, upstream.bodies[0], upstream.bodies[1])
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, "OK", gjson.Get(rec.Body.String(), "choices.0.message.content").String())
+			require.Equal(t, 3, result.Usage.CacheReadInputTokens)
+		})
+	}
+}
 
 type openAIChatFailingWriter struct {
 	gin.ResponseWriter

@@ -12,6 +12,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCodexContextWindowKnownProviderDefaults(t *testing.T) {
+	for _, model := range []string{
+		"claude-fable-5-2", "claude-haiku-5-5", "claude-sonnet-4-6", "claude-sonnet-5-5",
+		"z-ai/glm-5.3-flash", "qwen/qwen3.8-flash-next",
+	} {
+		descriptor := newConfiguredCodexModelDescriptor(model)
+		require.EqualValues(t, 1_000_000, descriptor.ContextWindow, model)
+		require.EqualValues(t, 1_000_000, descriptor.MaxContextWindow, model)
+		require.Nil(t, descriptor.AutoCompactTokenLimit, model)
+	}
+}
+
 func TestCodexContextWindowSyncRoundTrip(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

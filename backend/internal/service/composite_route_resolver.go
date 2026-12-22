@@ -96,6 +96,10 @@ func filterSystemOneRouteModels(routes []CompositeModelRoute, models []string, e
 
 func (r *CompositeRouteResolver) Resolve(ctx context.Context, groupID int64, model, endpoint string) (CompositeRouteDecision, error) {
 	model = strings.TrimSpace(model)
+	// Preserve requests saved with the previous VIP spelling of this public ID.
+	if strings.EqualFold(model, "deepseek-v4.1-flash-1017") {
+		model = "deepseek-v4.1-flash-1017"
+	}
 	endpoint = normalizeCompositeRouteEndpoint(endpoint)
 	decision := CompositeRouteDecision{
 		GroupID:     groupID,

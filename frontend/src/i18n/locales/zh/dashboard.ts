@@ -66,6 +66,18 @@ export default {
 
   // API Keys
   keys: {
+    modelAccess: "模型权限",
+    allModels: "全部模型",
+    specificModels: "指定模型",
+    modelAccessHint: "全部模型：可调用当前分组开放的所有模型，包含以后新增的模型。指定模型：仅可调用勾选的模型。",
+    searchModels: "搜索模型",
+    modelsSelected: "已选 {count} 个模型",
+    selectAllModels: "全选",
+    clearModels: "清空",
+    failedToLoadModels: "模型列表加载失败。",
+    modelUnavailable: "当前分组不可用",
+    noModelsFound: "没有匹配的模型",
+    selectAtLeastOneModel: "请至少选择一个模型，或切换为全部模型。",
     title: 'API 密钥',
     description: '管理您的 API 密钥和访问令牌',
     searchPlaceholder: '搜索名称或Key...',
@@ -162,6 +174,7 @@ export default {
       copied: '已复制',
       note: '这些环境变量将在当前终端会话中生效。如需永久配置，请将其添加到 ~/.bashrc、~/.zshrc 或相应的配置文件中。',
       claudeSettingsHint: '用户级持久配置。此文件包含 API 密钥，请勿提交到项目仓库。',
+      claudeDiscoverySettingsHint: '合并到 Claude 用户配置，替换旧的 modelPicker 和 availableModels。若用过本站旧模板，请移除其中的 CLAUDE_CODE_MAX_CONTEXT_TOKENS 和 autoCompactWindow。重启后按当前密钥自动发现模型。',
       noGroupTitle: '请先分配分组',
       noGroupDescription:
         '此 API 密钥尚未分配分组，请先在密钥列表中点击分组列进行分配，然后才能查看使用配置。',
@@ -228,25 +241,25 @@ export default {
       deepseek: {
         description: '通过当前 DeepSeek 分组配置 Claude Code、Codex 或 OpenCode。',
         codexDescription: '使用 API Key 配置 Codex，并通过当前 DeepSeek 分组发送请求。',
-        codexConfigTomlHint: '保存 config.toml 后重启 Codex，客户端会加载远程目录。使用本地文件模式时，还需下载目录并保存到配置中的路径。',
-        codexNote: '启动 Codex 前先导出 SUB2API_API_KEY。下载的目录只包含模型元数据，不包含 API Key。'
+        codexConfigTomlHint: '已启用模型自动发现。删除旧的 model_catalog_json 配置，保存后完全退出并重启 Codex。',
+        codexNote: '启动 Codex 前先导出 SUB2API_API_KEY。Codex 会自动获取可用模型。'
       },
       minimax: {
         description: '通过当前 MiniMax 分组配置 Claude Code、Codex 或 OpenCode。',
         codexDescription: '使用 API Key 配置 Codex，并通过当前 MiniMax 分组发送请求。',
-        codexConfigTomlHint: '保存 config.toml 后重启 Codex，客户端会加载远程目录。使用本地文件模式时，还需下载目录并保存到配置中的路径。',
-        codexNote: '启动 Codex 前先导出 SUB2API_API_KEY。下载的目录只包含模型元数据，不包含 API Key。'
+        codexConfigTomlHint: '已启用模型自动发现。删除旧的 model_catalog_json 配置，保存后完全退出并重启 Codex。',
+        codexNote: '启动 Codex 前先导出 SUB2API_API_KEY。Codex 会自动获取可用模型。'
       },
       composite: {
         description: '通过当前 Composite 路由分组配置受支持的客户端。',
         codexDescription: '使用 API Key 和当前 Composite 分组的完整模型目录配置 Codex。',
-        codexConfigTomlHint: '保存 config.toml 后重启 Codex，客户端会加载远程目录。使用本地文件模式时，还需下载目录并保存到配置中的路径。',
+        codexConfigTomlHint: '已启用模型自动发现。删除旧的 model_catalog_json 配置，保存后完全退出并重启 Codex。',
         codexNote: '启动 Codex 前先导出 SUB2API_API_KEY；分组会根据目录中选中的模型路由请求。'
       },
       routedCodex: {
         description: '使用当前路由分组的完整模型目录配置 Codex。',
-        configTomlHint: '保存 config.toml 后重启 Codex，客户端会加载远程目录。使用本地文件模式时，还需下载目录并保存到配置中的路径。',
-        note: '启动 Codex 前先导出 SUB2API_API_KEY。下载的目录只包含模型元数据，不包含 API Key。'
+        configTomlHint: '已启用模型自动发现。删除旧的 model_catalog_json 配置，保存后完全退出并重启 Codex。',
+        note: '启动 Codex 前先导出 SUB2API_API_KEY。Codex 会自动获取可用模型。'
       },
       codexModelCatalog: {
         mode: '目录来源',
@@ -254,7 +267,7 @@ export default {
         local: '本地文件（旧版客户端）',
         oversized: '完整目录超过远程加载的 1 MiB 限制，已改为本地文件。请下载目录并保存到配置中的路径。',
         title: 'Codex 模型目录',
-        description: 'Codex 会使用配置中的认证信息加载并刷新远程目录。使用本地文件模式时，请在下方获取目录并保存到配置中的路径。',
+        description: 'Codex 会按密钥权限自动刷新模型，无需下载目录。下方可选导出供旧版客户端使用。',
         fetch: '获取目录',
         retry: '重试',
         download: '下载目录',
@@ -336,6 +349,8 @@ export default {
 
   // Usage
   usage: {
+    outputSpeed: "输出速度",
+    outputSpeedHint: "单位：tokens/s。低于 10 为红色，10 至不足 20 为橙色，20 至不足 30 为蓝色，30 及以上为绿色。流式请求按输出 token 数 ÷（总耗时 − 首 token 耗时）计算；未记录首 token 耗时或非流式请求按总耗时计算。缺少有效数据时显示 —。",
     title: '使用记录',
     description: '查看和分析您的 API 使用历史',
     costDetails: '费用明细',
@@ -381,6 +396,7 @@ export default {
 	  upstreamResponseModel: '上游响应',
 	  upstreamModelMismatch: '上游响应模型不一致',
 	  modelVariant: '疑似版本变体',
+	  modelRuntimeAlias: '上游内部名称',
 	  modelMismatch: '模型不一致',
     reasoningEffort: '推理强度',
     requestedReasoningEffort: '请求推理强度',
@@ -448,6 +464,7 @@ export default {
     cacheWrite: '写入',
     serviceTier: '服务档位',
     serviceTierPriority: 'Fast',
+    groupRate: '用户／分组倍率',
     serviceTierUltrafast: 'Ultrafast',
     serviceTierFlex: 'Flex',
     serviceTierStandard: 'Standard',
@@ -553,7 +570,16 @@ export default {
     latencyEmpty: '-',
     availabilityPrefix: '可用性',
     dialogLatency: '对话延迟',
+    embeddingLatency: '向量延迟',
+    rerankLatency: '重排延迟',
     endpointPing: '端点 PING',
+    cache: {
+      codex: 'Codex 缓存', claude: 'Claude 缓存', retrieval: '结果缓存',
+      claude_code: 'Claude Code 命令行', claude_vscode: 'Claude Code · VS Code 扩展',
+      hit: '命中', miss: '未命中', error: '探测失败', pending: '待检测',
+      read: '读取 {count} tokens', cadence: '每 4 小时检测一次。对话模型用同一轮请求验证工具调用、结果回传和缓存读取，单独统计。向量与重排仅验证结果缓存。',
+      toolOK: '工具回传通过', toolFailed: '工具调用或回传失败',
+    },
     history60pts: '近 {n} 次记录',
     nextUpdateIn: '{n}s 后刷新',
     past: 'PAST',
@@ -655,6 +681,24 @@ export default {
 
   // Model Plaza (public group/model pricing showcase)
   modelPlaza: {
+    cards: {
+      otherModels: '其他模型',
+      imageModels: '图片模型',
+      imageGeneration: '生图工具',
+      imageRecognition: '识图工具',
+      webSearch: '联网搜索工具',
+      legacyImagePermission: '生图工具（已有兼容权限）',
+      modelCount: '{count} 个模型',
+      pricingLabel: '本站定价',
+      tokenUnit: 'USD / 百万 tokens',
+      brandFilter: '按品牌筛选模型',
+      cacheRead: '缓存读取',
+      cacheWrite: '缓存写入',
+      cacheWrite1h: '缓存写入 · 1 小时',
+      imageInput: '图片输入',
+      imageOutput: '图片输出',
+      morePricing: '阶梯与其他定价'
+    },
     title: '模型广场',
     description: '按分组浏览可用模型与价格',
     loading: '加载中...',

@@ -142,6 +142,32 @@ func TestListPlazaGroups_CompositeIncludesConfiguredConcretePlatforms(t *testing
 	require.InDelta(t, openAIPrice, *out[0].Models[1].Pricing.InputPrice, 1e-12)
 }
 
+func TestListPlazaGroups_IncludesGroupOnlyPricedModels(t *testing.T) {
+	ch := Channel{
+		ID: 1, Name: "multi", Status: StatusActive, GroupIDs: []int64{9, 103},
+		ModelPricing: []ChannelModelPricing{{Platform: PlatformOpenAI, Models: []string{"gpt-6.2-sol"}}},
+	}
+	groups := []Group{
+		{ID: 9, Platform: PlatformComposite, RateMultiplier: 1,
+			ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"gpt-6.2-sol", "claude-haiku-5-5"}},
+			ModelPricing: []ChannelModelPricing{
+				{Platform: PlatformAnthropic, Models: []string{"claude-haiku-5-5", "claude-fable-5-2", "claude-*"}},
+			}},
+		{ID: 103, Platform: PlatformComposite, RateMultiplier: 2,
+			ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"gpt-6.2-sol"}}},
+	}
+
+	out, err := newPlazaService([]Channel{ch}, groups, nil).ListGroups(context.Background())
+
+	require.NoError(t, err)
+	require.Len(t, out, 2)
+	require.Len(t, out[0].Models, 2)
+	require.Equal(t, "claude-haiku-5-5", out[0].Models[0].Name)
+	require.Equal(t, PlatformAnthropic, out[0].Models[0].Platform)
+	require.Len(t, out[1].Models, 1)
+	require.Equal(t, "gpt-6.2-sol", out[1].Models[0].Name)
+}
+
 func TestListPlazaGroups_CompositeAndOrdinaryGroupsDoNotLeakPlatforms(t *testing.T) {
 	ch := Channel{
 		ID: 1, Name: "multi", Status: StatusActive, GroupIDs: []int64{10, 20},
@@ -323,6 +349,47 @@ func TestListPlazaGroups_GroupImagePriceIgnoredForNonImageModes(t *testing.T) {
 	require.Empty(t, p.Intervals)
 	require.NotNil(t, p.InputPrice)
 	require.Nil(t, p.PerRequestPrice)
+}
+
+func TestListGroups_ModelImageCardsOverrideGenericGroupResolutionPrices(t *testing.T) {
+	channels := []Channel{{
+		ID: 1, Status: StatusActive, GroupIDs: []int64{10},
+		ModelMapping: map[string]map[string]string{PlatformOpenAI: {
+			"gpt-image-2": "gpt-image-2", "gpt-image-2.5-sunburst": "gpt-image-2.5-sunburst",
+		}},
+	}}
+	group := Group{ID: 10, Platform: PlatformOpenAI, RateMultiplier: 1,
+		ImagePrice1K: testPtrFloat64(.067), ImagePrice2K: testPtrFloat64(.101), ImagePrice4K: testPtrFloat64(.151)}
+	for model, prices := range map[string][]float64{
+		"gpt-image-2": {.10, .20, .35}, "gpt-image-2.5-sunburst": {.20, .40, .70},
+	} {
+		card := ChannelModelPricing{Platform: PlatformOpenAI, Models: []string{model},
+			BillingMode: BillingModeImage, PerRequestPrice: testPtrFloat64(prices[0])}
+		for i, label := range []string{"1K", "2K", "4K"} {
+			card.Intervals = append(card.Intervals, PricingInterval{
+				TierLabel: label, PerRequestPrice: testPtrFloat64(prices[i]), SortOrder: i,
+			})
+		}
+		group.ModelPricing = append(group.ModelPricing, card)
+	}
+	for _, billing := range []bool{false, true} {
+		svc := newPlazaService(channels, []Group{group}, nil)
+		if billing {
+			svc = newPlazaServiceWithBilling(channels, []Group{group}, map[int64]string{10: PlatformOpenAI}, nil)
+		}
+		out, err := svc.ListGroups(context.Background())
+		require.NoError(t, err)
+		require.Len(t, out, 1)
+		require.Len(t, out[0].Models, 1)
+		require.Equal(t, ToolImageGeneration, out[0].Models[0].Name)
+		require.Len(t, out[0].Models[0].ToolModels, 2)
+		for _, model := range out[0].Models[0].ToolModels {
+			expected := matchGroupModelPricing(&group, model.Name)
+			require.Equal(t, expected.PerRequestPrice, model.Pricing.PerRequestPrice)
+			require.Equal(t, expected.Intervals, model.Pricing.Intervals,
+				"model-specific resolution prices must match billing, with billing service enabled=%v", billing)
+		}
+	}
 }
 
 func TestListPlazaGroups_RepoErrorsPropagate(t *testing.T) {

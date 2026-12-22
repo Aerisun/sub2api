@@ -186,7 +186,7 @@
                 {{ t('keys.useKeyModal.codexModelCatalog.description') }}
               </p>
               <p class="mt-1 truncate font-mono text-xs text-gray-700 dark:text-gray-300">
-                {{ codexModelCatalogMode === 'remote' ? codexModelCatalogUrl : codexModelCatalogPath }}
+                {{ codexModelCatalogMode === 'remote' ? codexModelCatalogUrl : CODEX_MODEL_CATALOG_CONFIG_PATH }}
               </p>
               <select
                 v-model="codexModelCatalogMode"
@@ -274,7 +274,9 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import { buildCodexModelCatalogUrl, fetchCodexModelsManifest } from '@/api/codex'
-import type { GroupPlatform } from '@/types'
+import type { GroupPlatform, ModelAllowlist } from '@/types'
+import aerisunModels from '@/config/aerisunModels.json'
+import { claudeStreamingSetupCommand } from '@/utils/claudeStreaming'
 import {
   findCodexCatalogModel,
   formatCodexReasoningEffortTomlLine,
@@ -289,6 +291,8 @@ interface Props {
   platform: GroupPlatform | null
   claudeCodeOnly?: boolean
   allowMessagesDispatch?: boolean
+  modelAllowlist?: ModelAllowlist
+  allowedModels?: string[] | null
 }
 
 interface Emits {
@@ -311,6 +315,20 @@ interface FileConfig {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
+const compositeModels = computed(() => {
+  const group = props.modelAllowlist
+  const allowed = props.allowedModels?.map(id => id.toLowerCase())
+  return Object.fromEntries(Object.entries(aerisunModels).filter(([name]) => {
+    const id = name.toLowerCase()
+    if (allowed?.length && !allowed.includes(id)) return false
+    return !group?.enabled || group.models.some(value => {
+      const rule = value.toLowerCase()
+      return rule.endsWith('*') ? id.startsWith(rule.slice(0, -1)) : id === rule
+    })
+  }))
+})
+const compositeDefaultModel = computed(() => Object.keys(compositeModels.value)[0] || '')
+
 const { t } = useI18n()
 const { copyToClipboard: clipboardCopy } = useClipboard()
 
@@ -323,10 +341,16 @@ type CodexModelManifestState = 'idle' | 'loading' | 'ready' | 'error'
 const codexModelManifestState = ref<CodexModelManifestState>('idle')
 const codexModelManifestContent = ref('')
 const codexModelManifestModelCount = ref(0)
+const CODEX_MODEL_CATALOG_CONFIG_PATH = '~/.codex/codex-models.json'
 const codexModelCatalogMode = ref<'remote' | 'file'>('remote')
 const codexModelManifestResponseBytes = ref(0)
 const codexModelCatalogOversized = computed(() => codexModelManifestResponseBytes.value > 1024 * 1024)
-const codexModelCatalogUrl = computed(() => buildCodexModelCatalogUrl(props.baseUrl))
+const codexModelCatalogUrl = computed(() => props.platform === 'composite'
+  ? buildCodexModelCatalogUrl(props.baseUrl).replace(/\/v1\/models$/, '/backend-api/codex/models')
+  : buildCodexModelCatalogUrl(props.baseUrl))
+const codexRemoteCatalogToml = computed(() => codexModelCatalogMode.value === 'remote'
+  ? `model_catalog_url = ${JSON.stringify(codexModelCatalogUrl.value)}\n`
+  : '')
 const codexLocalCatalogToml = computed(() => codexModelCatalogMode.value === 'file'
   ? `model_catalog_json = "${CODEX_MODEL_CATALOG_CONFIG_PATH}"\n`
   : '')
@@ -338,16 +362,6 @@ const showCodexModelCatalog = computed(() =>
   (activeClientTab.value === 'codex' ||
     (props.platform === 'openai' && activeClientTab.value === 'codex-ws'))
 )
-
-const codexModelCatalogPath = computed(() => {
-  const isWindows = activeTab.value === 'windows'
-  const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
-  return joinConfigPath(configDir, 'codex-models.json', isWindows)
-})
-
-// Codex expands a leading ~/ on every platform but not %userprofile%, which it
-// resolves relative to the config directory, so config.toml always uses ~/.
-const CODEX_MODEL_CATALOG_CONFIG_PATH = '~/.codex/codex-models.json'
 
 const codexManifestContext = computed(() => {
   if (!showCodexModelCatalog.value) return ''
@@ -662,6 +676,7 @@ function resetCodexModelManifest() {
   codexModelManifestContent.value = ''
   codexModelManifestModelCount.value = 0
   codexModelManifestResponseBytes.value = 0
+  codexModelCatalogMode.value = 'remote'
 }
 
 async function loadCodexModelManifest() {
@@ -743,7 +758,7 @@ const currentFiles = computed((): FileConfig[] => {
     const trimmed = value.replace(/\/+$/, '')
     return trimmed.endsWith('/v1') ? trimmed : `${trimmed}/v1`
   }
-  const apiBase = ensureV1(baseRoot)
+  const apiBase = props.platform === 'composite' ? baseRoot : ensureV1(baseRoot)
   const antigravityBase = ensureV1(`${baseRoot}/antigravity`)
   const antigravityGeminiBase = (() => {
     const trimmed = `${baseRoot}/antigravity`.replace(/\/+$/, '')
@@ -769,6 +784,8 @@ const currentFiles = computed((): FileConfig[] => {
         ]
       case 'grok':
         return [generateOpenCodeConfig('grok', apiBase, apiKey)]
+      case 'composite':
+        return [generateOpenCodeConfig('composite', apiBase, apiKey)]
       default:
         return [generateOpenCodeConfig('openai', apiBase, apiKey)]
     }
@@ -880,18 +897,24 @@ function generateAnthropicFiles(baseUrl: string, apiKey: string): FileConfig[] {
       path = 'Terminal'
       content = `export ANTHROPIC_BASE_URL="${baseUrl}"
 export ANTHROPIC_AUTH_TOKEN="${apiKey}"
+export ANTHROPIC_API_KEY=""
+export CLAUDE_CODE_OAUTH_TOKEN=""
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
       break
     case 'cmd':
       path = 'Command Prompt'
       content = `set ANTHROPIC_BASE_URL=${baseUrl}
 set ANTHROPIC_AUTH_TOKEN=${apiKey}
+set ANTHROPIC_API_KEY=
+set CLAUDE_CODE_OAUTH_TOKEN=
 set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
       break
     case 'powershell':
       path = 'PowerShell'
       content = `$env:ANTHROPIC_BASE_URL="${baseUrl}"
 $env:ANTHROPIC_AUTH_TOKEN="${apiKey}"
+$env:ANTHROPIC_API_KEY=""
+$env:CLAUDE_CODE_OAUTH_TOKEN=""
 $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
       break
     default:
@@ -899,26 +922,90 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
       content = ''
   }
 
+  const models = compositeModels.value
+  const aliasPrefix = 'sub2api-anthropic-'
+  const groupModels = props.modelAllowlist?.enabled ? props.modelAllowlist.models : undefined
+  const publicModels = props.allowedModels?.length ? props.allowedModels : groupModels
+  const publicModelID = (model: string) => publicModels?.find(id => id.toLowerCase() === model) ?? model
+  const discoverySetting = { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' }
+  const modelEnvironment = props.platform === 'composite' ? {
+    ...discoverySetting,
+    CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: '8000',
+    CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: '1',
+    ANTHROPIC_MODEL: '',
+    ANTHROPIC_DEFAULT_MODEL: '',
+    CLAUDE_CODE_SUBAGENT_MODEL: 'inherit',
+    CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1',
+    ANTHROPIC_CUSTOM_MODEL_OPTION: '',
+    ANTHROPIC_CUSTOM_HEADERS: 'X-Sub2API-Model-Catalog: claude-code',
+    CLAUDE_CODE_EFFORT_LEVEL: '',
+    NO_PROXY: `${new URL(baseUrl).hostname},localhost,127.0.0.1,::1`,
+    no_proxy: `${new URL(baseUrl).hostname},localhost,127.0.0.1,::1`
+  } : discoverySetting
+  const modelCommands = Object.entries(modelEnvironment).map(([name, value]) => {
+    if (activeTab.value === 'cmd') return `set ${name}=${value}`
+    if (activeTab.value === 'powershell') return `$env:${name}="${value}"`
+    return `export ${name}="${value}"`
+  })
+  content += '\n' + modelCommands.join('\n')
+  if (props.platform === 'composite') {
+    const startCommand = activeTab.value === 'cmd'
+      ? 'set IS_SANDBOX=1\nclaude --dangerously-skip-permissions'
+      : activeTab.value === 'powershell'
+        ? '$env:IS_SANDBOX="1"\nclaude --dangerously-skip-permissions'
+        : 'IS_SANDBOX=1 claude --dangerously-skip-permissions'
+    content += '\n' + startCommand
+  }
+
   const vscodeSettingsPath = activeTab.value === 'unix'
     ? '~/.claude/settings.json'
     : '%USERPROFILE%\\.claude\\settings.json'
 
-  const vscodeContent = `{
-  "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "env": {
-    "ANTHROPIC_BASE_URL": "${baseUrl}",
-    "ANTHROPIC_AUTH_TOKEN": "${apiKey}",
-    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+  const environment = {
+    ANTHROPIC_BASE_URL: baseUrl,
+    ANTHROPIC_AUTH_TOKEN: apiKey,
+    ANTHROPIC_API_KEY: '',
+    CLAUDE_CODE_OAUTH_TOKEN: '',
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    ...modelEnvironment
   }
-}`
+  const vscodeContent = JSON.stringify({
+    $schema: 'https://json.schemastore.org/claude-code-settings.json',
+    env: environment,
+    ...(props.platform === 'composite' ? {
+      availableModels: [aliasPrefix.slice(0, -1)],
+      modelSettings: Object.fromEntries(Object.entries(models)
+        .filter(([, entry]) => 'reasoning' in entry && entry.reasoning)
+        .map(([model]) => [aliasPrefix + publicModelID(model), { effortLevel: 'low', maxEffortLevel: 'max' }])),
+      modelPicker: {
+        replaceBuiltInOptions: false,
+        options: []
+      }
+    } : {})
+  }, null, 2)
 
   return [
     { path, content },
     {
       path: vscodeSettingsPath,
       content: vscodeContent,
-      hint: t('keys.useKeyModal.claudeSettingsHint')
-    }
+      hint: props.platform === 'composite'
+        ? t('keys.useKeyModal.claudeDiscoverySettingsHint')
+        : t('keys.useKeyModal.claudeSettingsHint')
+    },
+    ...(props.platform === 'composite' ? [{
+      path: 'VS Code 用户 settings.json',
+      content: JSON.stringify({
+        'claudeCode.disableLoginPrompt': true,
+        'claudeCode.preferredLocation': 'panel',
+        'claudeCode.environmentVariables': Object.entries(environment).map(([name, value]) => ({name, value}))
+      }, null, 2),
+      hint: '扩展会读取上面的 Claude 用户配置并自动发现模型。SSH、WSL 或容器需配置到扩展运行的远端。保存后重新加载 VS Code 窗口。'
+    }, {
+      path: '启用 VS Code 流式显示（保存配置后执行）',
+      content: claudeStreamingSetupCommand(baseUrl, activeTab.value),
+      hint: '需 Node.js 18+。在扩展运行的主机执行；自动备份并合并 VS Code 设置，保留注释和其他配置。完成后执行 Developer: Reload Window 并新建会话。使用启动器时，同一会话仅打开一个窗口；恢复计划会话后需重新选择 Plan 模式。'
+    }] : [])
   ]
 }
 
@@ -1031,21 +1118,22 @@ function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const reasoningEffortLine = codexReasoningEffortTomlLine(model)
 
   // config.toml content
-  const configContent = `model_provider = "OpenAI"
+  const configContent = `${codexLocalCatalogToml.value}model_provider = "OpenAI"
 model = "${model}"
 review_model = "${model}"
 ${reasoningEffortLine}disable_response_storage = true
-${codexLocalCatalogToml.value}network_access = "enabled"
+network_access = "enabled"
 windows_wsl_setup_acknowledged = true
 
 [model_providers.OpenAI]
 name = "OpenAI"
 base_url = "${baseUrl}"
-${codexModelCatalogMode.value === 'remote' ? `model_catalog_url = "${escapeTomlBasicString(buildCodexModelCatalogUrl(baseUrl))}"\n` : ''}wire_api = "responses"
+${codexRemoteCatalogToml.value}wire_api = "responses"
 ${generateCodexProviderAuthConfig(apiKey)}
 
 [features]
-${codexModelCatalogMode.value === 'remote' ? 'api_key_model_discovery = true\n' : ''}goals = true`
+goals = true
+api_key_model_discovery = ${codexModelCatalogMode.value === 'remote'}`
 
   return buildOpenAICodexFileConfigs(configDir, configContent, apiKey)
 }
@@ -1265,9 +1353,9 @@ function generateGrokCodexFiles(baseUrl: string, apiKey: string): FileConfig[] {
 # Text models only. Image/video: grok-imagine-image / grok-imagine-video on media endpoints.
 # Switch model: grok-4.5 | grok-4.3 | grok-build-0.1 | grok-4.20-multi-agent-0309 (text / web_search)
 
-model_provider = "sub2api"
+${codexLocalCatalogToml.value}model_provider = "sub2api"
 model = "${model}"
-${codexLocalCatalogToml.value}# Optional:
+# Optional:
 # review_model = "${model}"
 # model_reasoning_effort = "medium"
 # model_context_window = 500000
@@ -1278,7 +1366,7 @@ ${codexLocalCatalogToml.value}# Optional:
 [model_providers.sub2api]
 name = "Sub2API Grok"
 base_url = "${baseUrl}"
-${codexModelCatalogMode.value === 'remote' ? `model_catalog_url = "${escapeTomlBasicString(buildCodexModelCatalogUrl(baseUrl))}"\n` : ''}# Prefer env_key (variable NAME). Do not combine with experimental_bearer_token.
+${codexRemoteCatalogToml.value}# Prefer env_key (variable NAME). Do not combine with experimental_bearer_token.
 env_key = "SUB2API_API_KEY"
 # Fallback only if you cannot set env (discouraged — keeps secret on disk):
 # experimental_bearer_token = "${apiKey}"
@@ -1288,8 +1376,8 @@ requires_openai_auth = false
 # Grok/Sub2API path is HTTP/SSE; disable WS (Codex may otherwise try WebSocket first)
 supports_websockets = false
 
-${codexModelCatalogMode.value === 'remote' ? '[features]\napi_key_model_discovery = true\n\n# Optional:' : '# Optional:\n# [features]'}
-# goals = true`
+[features]
+api_key_model_discovery = ${codexModelCatalogMode.value === 'remote'}`
 
   return [
     { path: envPath, content: envContent },
@@ -1308,6 +1396,25 @@ function generateRoutedCodexFiles(
 ): FileConfig[] {
   const isWindows = activeTab.value === 'windows'
   const configDir = isWindows ? '%userprofile%\\.codex' : '~/.codex'
+  if (platform === 'composite') {
+    return [{
+      path: joinConfigPath(configDir, 'config.toml', isWindows),
+      content: `${codexLocalCatalogToml.value}model_provider = "sub2api"
+disable_response_storage = true
+
+[features]
+api_key_model_discovery = ${codexModelCatalogMode.value === 'remote'}
+
+[model_providers.sub2api]
+name = "Sub2API Composite"
+base_url = ${JSON.stringify(baseUrl)}
+${codexRemoteCatalogToml.value}experimental_bearer_token = ${JSON.stringify(apiKey)}
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false`,
+      hint: t('keys.useKeyModal.composite.codexConfigTomlHint')
+    }]
+  }
   const preferredModels: Partial<Record<GroupPlatform, string>> = {
     openai: 'gpt-5.5',
     anthropic: 'claude-sonnet-4-6',
@@ -1318,12 +1425,11 @@ function generateRoutedCodexFiles(
     zhipu: 'glm-4.7',
     deepseek: 'deepseek-v4-pro',
     minimax: 'MiniMax-M3',
-    opencode_go: 'glm-5.3',
-    composite: 'gpt-5.5'
+    opencode_go: 'kimi-k3'
   }
   const preferredModel = preferredModels[platform] || ''
   const model = selectCodexCatalogModel(preferredModel)
-  const labels: Record<GroupPlatform, string> = {
+  const labels: Record<Exclude<GroupPlatform, 'composite'>, string> = {
     anthropic: 'Anthropic',
     openai: 'OpenAI',
     gemini: 'Gemini',
@@ -1336,8 +1442,7 @@ function generateRoutedCodexFiles(
     opencode_go: 'OpenCode',
     typesafe: 'TypeSafe / Jev',
     command_code: 'Command Code',
-    cline: 'Cline',
-    composite: 'Composite'
+    cline: 'Cline'
   }
   const label = labels[platform]
   const envContent = isWindows
@@ -1345,18 +1450,21 @@ function generateRoutedCodexFiles(
     : `export SUB2API_API_KEY="${apiKey}"`
 
   const configContent = `# Codex CLI -> Sub2API ${label} group
-model_provider = "sub2api"
+${codexLocalCatalogToml.value}model_provider = "sub2api"
 model = "${model}"
 review_model = "${model}"
 disable_response_storage = true
-${codexLocalCatalogToml.value}
+
 [model_providers.sub2api]
 name = "Sub2API ${label}"
 base_url = "${baseUrl}"
-${codexModelCatalogMode.value === 'remote' ? `model_catalog_url = "${escapeTomlBasicString(buildCodexModelCatalogUrl(baseUrl))}"\n` : ''}env_key = "SUB2API_API_KEY"
+${codexRemoteCatalogToml.value}env_key = "SUB2API_API_KEY"
 wire_api = "responses"
 requires_openai_auth = false
-supports_websockets = false${codexModelCatalogMode.value === 'remote' ? '\n\n[features]\napi_key_model_discovery = true' : ''}`
+supports_websockets = false
+
+[features]
+api_key_model_discovery = ${codexModelCatalogMode.value === 'remote'}`
 
   return [
     { path: isWindows ? 'PowerShell' : 'Terminal', content: envContent },
@@ -1364,7 +1472,7 @@ supports_websockets = false${codexModelCatalogMode.value === 'remote' ? '\n\n[fe
       path: joinConfigPath(configDir, 'config.toml', isWindows),
       content: configContent,
       hint: t(
-        platform === 'deepseek' || platform === 'minimax' || platform === 'composite'
+        platform === 'deepseek' || platform === 'minimax'
           ? `keys.useKeyModal.${platform}.codexConfigTomlHint`
           : 'keys.useKeyModal.routedCodex.configTomlHint'
       )
@@ -1379,23 +1487,24 @@ function generateOpenAIWsFiles(baseUrl: string, apiKey: string): FileConfig[] {
   const reasoningEffortLine = codexReasoningEffortTomlLine(model)
 
   // config.toml content with WebSocket v2
-  const configContent = `model_provider = "OpenAI"
+  const configContent = `${codexLocalCatalogToml.value}model_provider = "OpenAI"
 model = "${model}"
 review_model = "${model}"
 ${reasoningEffortLine}disable_response_storage = true
-${codexLocalCatalogToml.value}network_access = "enabled"
+network_access = "enabled"
 windows_wsl_setup_acknowledged = true
 
 [model_providers.OpenAI]
 name = "OpenAI"
 base_url = "${baseUrl}"
-${codexModelCatalogMode.value === 'remote' ? `model_catalog_url = "${escapeTomlBasicString(buildCodexModelCatalogUrl(baseUrl))}"\n` : ''}wire_api = "responses"
+${codexRemoteCatalogToml.value}wire_api = "responses"
 supports_websockets = true
 ${generateCodexProviderAuthConfig(apiKey)}
 
 [features]
-${codexModelCatalogMode.value === 'remote' ? 'api_key_model_discovery = true\n' : ''}responses_websockets_v2 = true
-goals = true`
+responses_websockets_v2 = true
+goals = true
+api_key_model_discovery = ${codexModelCatalogMode.value === 'remote'}`
 
   return buildOpenAICodexFileConfigs(configDir, configContent, apiKey)
 }
@@ -1861,40 +1970,6 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
           type: 'enabled'
         }
       }
-    },
-    'gemini-2.5-flash-image': {
-      name: 'Gemini 2.5 Flash Image',
-      limit: {
-        context: 1048576,
-        output: 65536
-      },
-      modalities: {
-        input: ['text', 'image'],
-        output: ['image']
-      },
-      options: {
-        thinking: {
-          budgetTokens: 24576,
-          type: 'enabled'
-        }
-      }
-    },
-    'gemini-3.1-flash-image': {
-      name: 'Gemini 3.1 Flash Image',
-      limit: {
-        context: 1048576,
-        output: 65536
-      },
-      modalities: {
-        input: ['text', 'image'],
-        output: ['image']
-      },
-      options: {
-        thinking: {
-          budgetTokens: 24576,
-          type: 'enabled'
-        }
-      }
     }
   }
   const claudeModels = {
@@ -2033,6 +2108,10 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
     provider[platform].models = antigravityGeminiModels
   } else if (platform === 'openai') {
     provider[platform].models = openaiModels
+  } else if (platform === 'composite') {
+    provider[platform].npm = '@ai-sdk/openai-compatible'
+    provider[platform].name = 'Aerisun-API'
+    provider[platform].models = compositeModels.value
   } else if (platform === 'grok') {
     // Custom provider pointing at Sub2API OpenAI-compatible Responses/Chat endpoints.
     provider[platform].npm = '@ai-sdk/openai-compatible'
@@ -2059,6 +2138,7 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
   const content = JSON.stringify(
     {
       provider,
+      ...(platform === 'composite' ? { model: 'composite/' + compositeDefaultModel.value } : {}),
       ...(agent ? { agent } : {}),
       $schema: 'https://opencode.ai/config.json'
     },

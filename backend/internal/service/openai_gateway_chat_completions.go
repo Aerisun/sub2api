@@ -76,7 +76,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	rememberOpenCodeInboundBody(c, body)
 	beginUpstreamResponseModelObservation(c)
 	ClearActualOpenAIUpstreamEndpoint(c)
-	if shouldForwardOpenAIResponsesViaRawChatCompletions(account) {
+	if shouldForwardOpenAIResponsesViaRawChatCompletionsForBody(account, body) {
 		SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")
 	}
 	setCodexToolNameReverse(c, nil)
@@ -130,7 +130,11 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(routingModel) {
 		return nil, writeOpenCodeUnsupportedModelError(c, false, routingModel)
 	}
-	switch s.resolveUpstreamProtocolFor(ctx, account, inbound, routingModel) {
+	protocol := s.resolveUpstreamProtocolFor(ctx, account, inbound, routingModel)
+	if protocol == APIProtocolResponses && auxiliaryImageBridgeEnabled(account, gjson.GetBytes(body, "model").String()) {
+		protocol = APIProtocolChatCompletions
+	}
+	switch protocol {
 	case APIProtocolAnthropic:
 		if convertResponsesShape {
 			return s.forwardResponsesViaNativeAnthropic(ctx, c, account, body, "")
@@ -168,6 +172,15 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	if err := validateGPT61SolCompatRequest(body, upstreamModel); err != nil {
 		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
+	}
+	if account.UsesOpenAICodexProtocol() {
+		// Chat reasoning_content is a separately displayed summary. The generic
+		// converter embeds it as <thinking> in assistant output_text, rewriting
+		// the model's original answer and invalidating its cached prefix.
+		for index := range chatReq.Messages {
+			chatReq.Messages[index].ReasoningContent = ""
+			chatReq.Messages[index].Reasoning = ""
+		}
 	}
 
 	promptCacheKey = strings.TrimSpace(promptCacheKey)
@@ -236,6 +249,9 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 			return nil, fmt.Errorf("convert chat completions to responses: %w", err)
 		}
 		responsesReq.Model = upstreamModel
+		if responsesReq.Reasoning != nil && responsesReq.Reasoning.Effort != "none" && (isOpenAIGPT6Model(upstreamModel) || isOpenAIGPT56Model(upstreamModel)) {
+			responsesReq.Reasoning.Summary = "detailed"
+		}
 		normalizeResponsesRequestServiceTier(responsesReq)
 		responsesBody, err = json.Marshal(responsesReq)
 		if err != nil {
@@ -355,6 +371,19 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		}
 		upstreamReq.Header.Set("session_id", generateSessionUUID(sessionKey))
 	}
+	turnStateKey := ""
+	if account.UsesOpenAICodexProtocol() && promptCacheKey != "" {
+		// A route hint belongs to one model/configuration, while the public
+		// conversation identity remains stable. Never reuse it across models.
+		turnStateKey = promptCacheKey + "\x00chat:" + upstreamModel + ":" +
+			gjson.GetBytes(responsesBody, "reasoning.effort").String() + ":" +
+			gjson.GetBytes(responsesBody, "service_tier").String()
+		if upstreamReq.Header.Get("x-codex-turn-state") == "" {
+			if state := s.getOpenAICompatSessionTurnState(ctx, c, account, turnStateKey); state != "" {
+				upstreamReq.Header.Set("x-codex-turn-state", state)
+			}
+		}
+	}
 
 	// 7. Send request
 	proxyURL := ""
@@ -362,6 +391,9 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		proxyURL = account.Proxy.URL()
 	}
 	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+	if err != nil && resp == nil && !clientStream && !isResponsesShape {
+		resp, err = s.retryBufferedOpenAIChatAfterHTTP2Reset(ctx, upstreamReq, account, proxyURL, responsesBody, err)
+	}
 	if err != nil {
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 	}
@@ -423,6 +455,11 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		result, handleErr = s.handleChatBufferedStreamingResponse(resp, c, account, originalModel, billingModel, upstreamModel, startTime)
 	}
 	stampOpenAIResponsesUpstreamEndpoint(c, result)
+	if handleErr == nil && turnStateKey != "" {
+		if state := strings.TrimSpace(resp.Header.Get("x-codex-turn-state")); state != "" {
+			s.bindOpenAICompatSessionTurnState(ctx, c, account, turnStateKey, state)
+		}
+	}
 
 	// cyber_policy：标记已设、error 已按 Chat Completions 格式发给客户端。丢弃 result、
 	// 返回哨兵，使 handler 落入 tokens=0 免费用量行（对齐 /v1/responses），不计费、不 failover。
@@ -1319,6 +1356,9 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 
 // writeChatCompletionsError writes an error response in OpenAI Chat Completions format.
 func writeChatCompletionsError(c *gin.Context, statusCode int, errType, message string) {
+	if writeChatImageStreamError(c, statusCode, errType, message, "", "") {
+		return
+	}
 	MarkResponseCommitted(c)
 	c.JSON(statusCode, gin.H{
 		"error": gin.H{

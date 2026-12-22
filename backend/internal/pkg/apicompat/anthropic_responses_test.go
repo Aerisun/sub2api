@@ -12,6 +12,22 @@ import (
 // AnthropicToResponses tests
 // ---------------------------------------------------------------------------
 
+func TestAnthropicToResponses_WebSearchRequestsSources(t *testing.T) {
+	req := &AnthropicRequest{
+		Model: "gpt-6-sol",
+		Tools: []AnthropicTool{
+			{Name: "WebSearch", InputSchema: json.RawMessage(`{"type":"object"}`)},
+			{Name: "web_search", Type: "web_search_20250305"},
+		},
+	}
+	resp, err := AnthropicToResponses(req)
+	require.NoError(t, err)
+	require.Equal(t, []string{"reasoning.encrypted_content", ResponsesWebSearchSourcesInclude}, resp.Include)
+	require.Len(t, resp.Tools, 2)
+	require.Equal(t, "function", resp.Tools[0].Type)
+	require.Equal(t, "web_search", resp.Tools[1].Type)
+}
+
 func TestAnthropicToResponses_BasicText(t *testing.T) {
 	req := &AnthropicRequest{
 		Model:     "gpt-5.2",
@@ -212,6 +228,38 @@ func TestAnthropicToResponses_MaxTokensFloor(t *testing.T) {
 // ---------------------------------------------------------------------------
 // ResponsesToAnthropic (non-streaming) tests
 // ---------------------------------------------------------------------------
+
+func TestResponsesToAnthropic_WebSearchSources(t *testing.T) {
+	var item ResponsesOutput
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"type":"web_search_call","id":"ws_1","status":"completed",
+		"action":{"type":"search","queries":["Codex guide"],"sources":[
+			{"type":"url","url":"https://developers.openai.com/codex/ide"},
+			{"type":"url","url":"https://example.com/guide","title":"Guide"},
+			{"type":"url","url":"https://example.com/guide","title":"Duplicate"},
+			{"type":"url","url":"javascript:alert(1)"}
+		]}
+	}`), &item))
+	want := `[
+		{"type":"web_search_result","url":"https://developers.openai.com/codex/ide","title":"developers.openai.com","encrypted_content":"","page_age":null},
+		{"type":"web_search_result","url":"https://example.com/guide","title":"Guide","encrypted_content":"","page_age":null}
+	]`
+	out := ResponsesToAnthropic(&ResponsesResponse{Output: []ResponsesOutput{item}}, "gpt-6-sol")
+	require.Len(t, out.Content, 2)
+	require.JSONEq(t, `{"query":"Codex guide"}`, string(out.Content[0].Input))
+	require.Equal(t, out.Content[0].ID, out.Content[1].ToolUseID)
+	require.JSONEq(t, want, string(out.Content[1].Content))
+
+	state := NewResponsesEventToAnthropicState()
+	events := ResponsesEventToAnthropicEvents(&ResponsesStreamEvent{
+		Type: "response.output_item.done", Item: &item,
+	}, state)
+	require.Len(t, events, 5)
+	require.Equal(t, "server_tool_use", events[0].ContentBlock.Type)
+	require.JSONEq(t, `{"query":"Codex guide"}`, events[1].Delta.PartialJSON)
+	require.Equal(t, events[0].ContentBlock.ID, events[3].ContentBlock.ToolUseID)
+	require.JSONEq(t, want, string(events[3].ContentBlock.Content))
+}
 
 func TestResponsesToAnthropic_TextOnly(t *testing.T) {
 	resp := &ResponsesResponse{
@@ -1748,7 +1796,8 @@ func TestAnthropicToResponsesResponse_NoCacheTokens(t *testing.T) {
 	assert.Equal(t, 100, out.Usage.InputTokens)
 	assert.Equal(t, 50, out.Usage.OutputTokens)
 	assert.Equal(t, 150, out.Usage.TotalTokens)
-	assert.Nil(t, out.Usage.InputTokensDetails)
+	require.NotNil(t, out.Usage.InputTokensDetails)
+	assert.Zero(t, out.Usage.InputTokensDetails.CachedTokens)
 }
 
 func TestAnthropicEventToResponses_CacheTokensRoundTripFromMessageStart(t *testing.T) {

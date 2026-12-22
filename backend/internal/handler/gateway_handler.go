@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -80,6 +81,9 @@ func NewGatewayHandler(
 	cfg *config.Config,
 	settingService *service.SettingService,
 ) *GatewayHandler {
+	if openAIGatewayService != nil && antigravityGatewayService != nil && gatewayService != nil {
+		openAIGatewayService.ConfigureNativeVisionBridge(antigravityGatewayService, gatewayService)
+	}
 	pingInterval := time.Duration(0)
 	maxAccountSwitches := 10
 	maxAccountSwitchesGemini := 3
@@ -295,7 +299,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 		UserAgent: c.GetHeader("User-Agent"),
 		APIKeyID:  apiKey.ID,
 	}
-	sessionHash := h.gatewayService.GenerateSessionHash(parsedReq)
+	sessionHash := h.gatewayService.GenerateConversationHash(parsedReq, parsedReq.Model, service.ExtractClientSessionID(c))
 
 	// [DEBUG-STICKY] 打印会话 hash 生成结果
 	reqLog.Info("sticky.session_hash_generated",
@@ -348,7 +352,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 		c.Request = c.Request.WithContext(h.gatewayService.WithSingleAntigravityAccountGroupProbe(c.Request.Context(), apiKey.GroupID))
 
 		for {
-			selection, err := h.gatewayService.SelectAccountWithLoadAwareness(c.Request.Context(), apiKey.GroupID, sessionKey, reqModel, fs.FailedAccountIDs, "", int64(0)) // Gemini 不使用会话限制
+			selection, err := h.gatewayService.SelectAccountWithPoolWait(c.Request.Context(), apiKey.GroupID, sessionKey, reqModel, fs.FailedAccountIDs, "", int64(0)) // Gemini 不使用会话限制
 			if err != nil {
 				if failoverClientGone(c) {
 					reqLog.Info("gateway.account_select_aborted_client_disconnected", zap.Error(err))
@@ -679,7 +683,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				zap.Bool("has_bound_session", hasBoundSession),
 				zap.Int("failed_account_count", len(fs.FailedAccountIDs)),
 			)
-			selection, err := h.gatewayService.SelectAccountWithLoadAwareness(c.Request.Context(), currentAPIKey.GroupID, sessionKey, reqModel, fs.FailedAccountIDs, parsedReq.MetadataUserID, subject.UserID)
+			selection, err := h.gatewayService.SelectAccountWithPoolWait(c.Request.Context(), currentAPIKey.GroupID, sessionKey, reqModel, fs.FailedAccountIDs, parsedReq.MetadataUserID, subject.UserID)
 			if err != nil {
 				if failoverClientGone(c) {
 					reqLog.Info("gateway.account_select_aborted_client_disconnected", zap.Error(err))
@@ -1166,7 +1170,13 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 	}
 
 	if platform == service.PlatformComposite {
-		availableModels := h.compositeAvailableModels(c.Request.Context(), groupID, "", true)
+		_, alias := service.ClaudeCodeCanonicalModelID(c.Param("model"))
+		if apiKey != nil && apiKey.Group != nil &&
+			(alias || c.GetHeader(service.ClaudeCodeModelCatalogHeader) == service.ClaudeCodeModelCatalogValue) {
+			h.writeClaudeCodeModels(c, apiKey.Group)
+			return
+		}
+		availableModels := service.AppendStandardToolModels(h.compositeAvailableModels(c.Request.Context(), groupID, "", true))
 		if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
 			source := availableModels
 			if len(source) == 0 {
@@ -1185,6 +1195,9 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 
 	// Get available models from account configurations for the selected group platform.
 	availableModels := h.gatewayService.GetAvailableModels(c.Request.Context(), groupID, platform)
+	if platform == service.PlatformOpenAI {
+		availableModels = service.AppendStandardToolModels(availableModels)
+	}
 	if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
 		source := modelListingSource(platform, availableModels, defaultModelIDsForPlatform(platform))
 		writeAllowlistedModelsList(c, platform, apiKey.Group.ModelAllowlist.FilterForListing(source))
@@ -1216,6 +1229,23 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 	}
 
 	writeModelsListResponse(c, claude.DefaultModels)
+}
+
+func (h *GatewayHandler) writeClaudeCodeModels(c *gin.Context, group *service.Group) {
+	modelIDs := service.FilterCodexModelIDsForGroup(h.codexModelIDsForGroup(c.Request.Context(), group, ""), group)
+	models := make([]claude.Model, 0, len(modelIDs))
+	for _, id := range modelIDs {
+		name := service.GatewayPickerModelName(id)
+		models = append(models, claude.Model{
+			ID:          service.ClaudeCodeDiscoveryModelID(id),
+			Type:        "model",
+			DisplayName: name,
+			CreatedAt:   "2024-01-01T00:00:00Z",
+		})
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("Vary", service.ClaudeCodeModelCatalogHeader)
+	writeModelsListResponse(c, models)
 }
 
 // CodexModels returns the effective group model list using the manifest shape
@@ -1339,6 +1369,17 @@ func (h *GatewayHandler) compositeAvailableModels(ctx context.Context, groupID *
 }
 
 func writeModelsList(c *gin.Context, platform string, modelIDs []string) {
+	if c.GetBool("internal_chat_authenticated") {
+		apiKey, _ := middleware2.GetAPIKeyFromContext(c)
+		modelIDs = slices.DeleteFunc(slices.Clone(modelIDs), func(id string) bool {
+			if apiKey != nil && apiKey.Group != nil {
+				if kind := apiKey.Group.ModelAllowlist.ModelDetail(id).Kind; kind != "" {
+					return kind != "chat"
+				}
+			}
+			return service.IsStandardOpenAIRealtimeModel(id)
+		})
+	}
 	if platform == service.PlatformOpenAI {
 		writeOpenAIModelsList(c, modelIDs)
 		return
@@ -1352,7 +1393,7 @@ func writeModelsList(c *gin.Context, platform string, modelIDs []string) {
 		models = append(models, claude.Model{
 			ID:          modelID,
 			Type:        "model",
-			DisplayName: modelID,
+			DisplayName: service.GatewayPickerModelName(modelID),
 			CreatedAt:   "2024-01-01T00:00:00Z",
 		})
 	}
@@ -1360,10 +1401,6 @@ func writeModelsList(c *gin.Context, platform string, modelIDs []string) {
 }
 
 func writeAllowlistedModelsList(c *gin.Context, platform string, modelIDs []string) {
-	if platform == service.PlatformOpenAI {
-		writeOpenAIModelsList(c, modelIDs)
-		return
-	}
 	writeModelsList(c, platform, modelIDs)
 }
 
@@ -1555,7 +1592,20 @@ func mergeModelIDs(primary, secondary []string) []string {
 // 分组级模型白名单开启时按白名单过滤。
 func (h *GatewayHandler) AntigravityModels(c *gin.Context) {
 	models := antigravity.DefaultModels()
-	if apiKey, ok := middleware2.GetAPIKeyFromContext(c); ok && apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
+	apiKey, _ := middleware2.GetAPIKeyFromContext(c)
+	var groupID *int64
+	if apiKey != nil {
+		groupID = apiKey.GroupID
+		if apiKey.Group != nil {
+			groupID = &apiKey.Group.ID
+		}
+	}
+	if h.gatewayService != nil {
+		if available := h.gatewayService.GetAvailableModels(c.Request.Context(), groupID, service.PlatformAntigravity); len(available) > 0 {
+			models = antigravity.ModelsForIDs(available)
+		}
+	}
+	if apiKey != nil && apiKey.Group != nil && apiKey.Group.ModelAllowlistEnabled() {
 		filtered := make([]antigravity.ClaudeModel, 0, len(models))
 		for _, model := range models {
 			if apiKey.Group.ModelAllowlist.Allows(model.ID) {
@@ -2224,7 +2274,7 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 		UserAgent: c.GetHeader("User-Agent"),
 		APIKeyID:  apiKey.ID,
 	}
-	sessionHash := h.gatewayService.GenerateSessionHash(parsedReq)
+	sessionHash := h.gatewayService.GenerateConversationHash(parsedReq, parsedReq.Model, service.ExtractClientSessionID(c))
 
 	// 选择支持该模型的账号
 	account, err := h.gatewayService.SelectAccountForModel(c.Request.Context(), apiKey.GroupID, sessionHash, parsedReq.Model)

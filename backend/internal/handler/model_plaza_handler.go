@@ -65,6 +65,10 @@ type modelPlazaTimePricing struct {
 // modelPlazaModel 广场模型条目：实收口径展示定价（白名单形态）+ 官方参考价。
 type modelPlazaModel struct {
 	Name            string                     `json:"name"`
+	DisplayName     string                     `json:"display_name,omitempty"`
+	Kind            string                     `json:"kind,omitempty"`
+	UpstreamModel   string                     `json:"upstream_model,omitempty"`
+	Dimensions      int                        `json:"dimensions,omitempty"`
 	Platform        string                     `json:"platform"`
 	Pricing         *userSupportedModelPricing `json:"pricing"`
 	OfficialPricing *modelPlazaOfficialPricing `json:"official_pricing"`
@@ -72,6 +76,14 @@ type modelPlazaModel struct {
 	LongContextBasis string `json:"long_context_basis,omitempty"`
 	// TimePricing 分时倍率时段，落在时段内的请求整单乘倍率；无分时省略。
 	TimePricing *modelPlazaTimePricing `json:"time_pricing,omitempty"`
+	ToolName    string                 `json:"tool_name,omitempty"`
+	Endpoint    string                 `json:"endpoint,omitempty"`
+	ToolModels  []modelPlazaToolModel  `json:"tool_models,omitempty"`
+}
+
+type modelPlazaToolModel struct {
+	Name    string                     `json:"name"`
+	Pricing *userSupportedModelPricing `json:"pricing"`
 }
 
 // modelPlazaGroup 广场分组条目（白名单字段）。
@@ -155,6 +167,7 @@ func (h *ModelPlazaHandler) Get(c *gin.Context) {
 	// 追加而非覆盖：CORS 中间件已为具体来源写入 Vary: Origin。
 	c.Writer.Header().Add("Vary", "Accept-Language")
 	out := toLocalizedModelPlazaGroups(visible, userRates, c.GetHeader("Accept-Language"))
+	c.Header("Cache-Control", "private, no-store")
 	response.Success(c, modelPlazaResponse{
 		Description: rt.Description,
 		Groups:      out,
@@ -201,14 +214,26 @@ func toModelPlazaGroupDTO(g *service.PlazaGroup, userRates map[int64]float64) mo
 	models := make([]modelPlazaModel, 0, len(g.Models))
 	for i := range g.Models {
 		m := &g.Models[i]
-		models = append(models, modelPlazaModel{
+		var toolModels []modelPlazaToolModel
+		for _, option := range m.ToolModels {
+			toolModels = append(toolModels, modelPlazaToolModel{Name: option.Name, Pricing: toUserPricing(option.Pricing)})
+		}
+		item := modelPlazaModel{
 			Name:             m.Name,
 			Platform:         m.Platform,
 			Pricing:          toUserPricing(m.Pricing),
 			OfficialPricing:  toModelPlazaOfficialPricing(m.OfficialPricing),
 			LongContextBasis: string(m.LongContextBasis),
 			TimePricing:      toModelPlazaTimePricing(m.TimePricing),
-		})
+			ToolName:         m.ToolName,
+			Endpoint:         m.Endpoint,
+			ToolModels:       toolModels,
+		}
+		if m.Detail != nil {
+			item.DisplayName, item.Kind = m.Detail.DisplayName, m.Detail.Kind
+			item.UpstreamModel, item.Dimensions = m.Detail.UpstreamModel, m.Detail.Dimensions
+		}
+		models = append(models, item)
 	}
 	dto := modelPlazaGroup{
 		ID:                        g.ID,

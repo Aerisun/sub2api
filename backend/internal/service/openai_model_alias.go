@@ -46,6 +46,9 @@ func normalizeKnownOpenAICodexModel(model string) string {
 		}
 		return "gpt-6-luna"
 	}
+	if suffix, ok := strings.CutPrefix(normalized, "gpt-6.1-terra-"); ok && (suffix == "max" || isKnownCodexModelSuffix(suffix)) {
+		return "gpt-6.1-terra"
+	}
 
 	switch {
 	case normalized == "gpt-6" || normalized == "gpt-6-astra":
@@ -162,6 +165,26 @@ func firstUsageBillingModel(candidates []string) string {
 	return ""
 }
 
+func isOpenAIGPT62Model(model string) bool {
+	normalized := canonicalizeOpenAIModelAliasSpelling(model)
+	return normalized == "gpt-6.2-astra" || normalized == "gpt-6.2-sol"
+}
+
+func isOpenAIGPT63AstraModel(model string) bool {
+	return canonicalizeOpenAIModelAliasSpelling(model) == "gpt-6.3-astra"
+}
+
 func isOpenAIGPT6Model(model string) bool {
-	return isOpenAIGPT6AstraModel(model) || openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model)
+	return isOpenAIGPT63AstraModel(model) || isOpenAIGPT62Model(model) || isOpenAIGPT6AstraModel(model) ||
+		isOpenAIGPT61SolModel(model) || isOpenAIGPT61TerraModel(model) || openai.IsGPT6SolOrLunaModelSpelling(model)
+}
+
+func isOpenAIGPT61TerraModel(model string) bool {
+	normalized := canonicalizeOpenAIModelAliasSpelling(model)
+	return normalized == "gpt-6.1-terra" || strings.HasPrefix(normalized, "gpt-6.1-terra-")
+}
+
+func isOpenAIGPT61SolModel(model string) bool {
+	normalized := canonicalizeOpenAIModelAliasSpelling(model)
+	return normalized == "gpt-6.1-sol" || strings.HasPrefix(normalized, "gpt-6.1-sol-")
 }

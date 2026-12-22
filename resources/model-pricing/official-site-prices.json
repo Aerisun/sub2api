@@ -1,0 +1,901 @@
+{
+  "checked_at": "2026-10-21",
+  "currency": "USD",
+  "unit": "1M tokens",
+  "policy": "Review all 21 model cards and 3 tool capabilities. Keep verified developer/DeepSeek reference cards and owner-approved image tiers; lower five site token cards to moderate service margins. Local vector/scoring outputs remain free. Tool aliases retain delegated billing and are not flattened into independent model tariffs.",
+  "models": {
+    "nemotron-3.5-super-vl": {
+      "source": "https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/apireference",
+      "status": "site_standard",
+      "note": "本站定价，沿用被替换模型的费率。",
+      "pricing": {
+        "platform": "openai",
+        "models": ["nemotron-3.5-super-vl"],
+        "billing_mode": "token",
+        "input_price": 0.000001,
+        "output_price": 0.0000027,
+        "cache_read_price": 0.0000001
+      }
+    },
+    "gpt-realtime-2.1": {
+      "source": "https://developers.openai.com/api/docs/pricing#realtime-and-audio-generation-models",
+      "status": "developer_standard",
+      "note": "标准文本和音频用量按各自的 Token 单价结算。价格单位为美元 / 百万 Token。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-realtime-2.1"
+        ],
+        "billing_mode": "token",
+        "input_price": 4e-06,
+        "output_price": 2.4e-05,
+        "cache_read_price": 4.0000000000000003e-07
+      },
+      "audio_usd_per_million_tokens": {
+        "input": 32,
+        "output": 64,
+        "cached_input": 0.4
+      }
+    },
+    "gpt-realtime-2.1-mini": {
+      "source": "https://developers.openai.com/api/docs/pricing#realtime-and-audio-generation-models",
+      "status": "developer_standard",
+      "note": "标准文本和音频用量按各自的 Token 单价结算。价格单位为美元 / 百万 Token。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-realtime-2.1-mini"
+        ],
+        "billing_mode": "token",
+        "input_price": 6e-07,
+        "output_price": 2.4e-06,
+        "cache_read_price": 6e-08
+      },
+      "audio_usd_per_million_tokens": {
+        "input": 10,
+        "output": 20,
+        "cached_input": 0.3
+      }
+    },
+    "gpt-realtime-2": {
+      "source": "https://developers.openai.com/api/docs/pricing#realtime-and-audio-generation-models",
+      "status": "developer_standard",
+      "note": "标准文本和音频用量按各自的 Token 单价结算。价格单位为美元 / 百万 Token。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-realtime-2"
+        ],
+        "billing_mode": "token",
+        "input_price": 4e-06,
+        "output_price": 2.4e-05,
+        "cache_read_price": 4.0000000000000003e-07
+      },
+      "audio_usd_per_million_tokens": {
+        "input": 32,
+        "output": 64,
+        "cached_input": 0.4
+      }
+    },
+    "gpt-realtime-1.5": {
+      "source": "https://developers.openai.com/api/docs/pricing#realtime-and-audio-generation-models",
+      "status": "developer_standard",
+      "note": "标准文本和音频用量按各自的 Token 单价结算。价格单位为美元 / 百万 Token。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-realtime-1.5"
+        ],
+        "billing_mode": "token",
+        "input_price": 4e-06,
+        "output_price": 1.6e-05,
+        "cache_read_price": 4.0000000000000003e-07
+      },
+      "audio_usd_per_million_tokens": {
+        "input": 32,
+        "output": 64,
+        "cached_input": 0.4
+      }
+    },
+    "gpt-6-astra": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "status": "developer_standard",
+      "note": "标准 Token 单价参考 OpenAI；本站 Fast ×2；Flex ×0.5。输入超过 272,000 Token 时，整次请求输入/缓存 ×2，输出 ×1.5。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-6-astra"
+        ],
+        "billing_mode": "token",
+        "input_price": 1e-05,
+        "output_price": 5e-05,
+        "cache_write_price": 1.25e-05,
+        "cache_read_price": 1e-06,
+        "fast_multiplier": 2,
+        "flex_multiplier": 0.5
+      }
+    },
+    "gpt-6-sol": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "status": "developer_standard",
+      "note": "标准 Token 单价参考 OpenAI；本站 Fast ×2；Flex ×0.5。输入超过 272,000 Token 时，整次请求输入/缓存 ×2，输出 ×1.5。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-6-sol"
+        ],
+        "billing_mode": "token",
+        "input_price": 2e-06,
+        "output_price": 1e-05,
+        "cache_write_price": 2.5e-06,
+        "cache_read_price": 2.0000000000000002e-07,
+        "fast_multiplier": 2,
+        "flex_multiplier": 0.5
+      }
+    },
+    "gpt-6-luna": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "status": "developer_standard",
+      "note": "标准 Token 单价参考 OpenAI；本站 Fast ×2；Flex ×0.5。输入超过 272,000 Token 时，整次请求输入/缓存 ×2，输出 ×1.5。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-6-luna"
+        ],
+        "billing_mode": "token",
+        "input_price": 1.0000000000000001e-07,
+        "output_price": 5e-07,
+        "cache_write_price": 1.25e-07,
+        "cache_read_price": 1e-08,
+        "fast_multiplier": 2,
+        "flex_multiplier": 0.5
+      }
+    },
+    "gpt-5.6-sol": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "status": "developer_standard",
+      "note": "标准 Token 单价参考 OpenAI；本站 Fast ×2；Flex ×0.5。输入超过 272,000 Token 时，整次请求输入/缓存 ×2，输出 ×1.5。GPT-5.6 Sol 使用当前官方优惠价（至少至 2026-11-21）。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-5.6-sol"
+        ],
+        "billing_mode": "token",
+        "input_price": 4e-06,
+        "output_price": 2e-05,
+        "cache_write_price": 5e-06,
+        "cache_read_price": 4.0000000000000003e-07,
+        "fast_multiplier": 2,
+        "flex_multiplier": 0.5
+      }
+    },
+    "gpt-5.6-terra": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "status": "developer_standard",
+      "note": "标准 Token 单价参考 OpenAI；本站 Fast ×2；Flex ×0.5。输入超过 272,000 Token 时，整次请求输入/缓存 ×2，输出 ×1.5。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-5.6-terra"
+        ],
+        "billing_mode": "token",
+        "input_price": 2e-06,
+        "output_price": 1.2e-05,
+        "cache_write_price": 2.5e-06,
+        "cache_read_price": 2.0000000000000002e-07,
+        "fast_multiplier": 2,
+        "flex_multiplier": 0.5
+      }
+    },
+    "gpt-5.6-luna": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "status": "developer_standard",
+      "note": "标准 Token 单价参考 OpenAI；本站 Fast ×2；Flex ×0.5。输入超过 272,000 Token 时，整次请求输入/缓存 ×2，输出 ×1.5。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-5.6-luna"
+        ],
+        "billing_mode": "token",
+        "input_price": 2.0000000000000002e-07,
+        "output_price": 1.2e-06,
+        "cache_write_price": 2.5e-07,
+        "cache_read_price": 2e-08,
+        "fast_multiplier": 2,
+        "flex_multiplier": 0.5
+      }
+    },
+      "gpt-6.3-astra": {
+        "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+        "status": "developer_standard",
+        "note": "OpenAI 标准短上下文价，缓存写入为 30 分钟档。Fast ×2。输入超过 272,000 Token 时，整次请求按长上下文价计费。",
+        "pricing": {
+          "platform": "openai",
+          "models": ["gpt-6.3-astra"],
+          "billing_mode": "token",
+          "input_price": 8e-06,
+          "output_price": 4e-05,
+          "cache_read_price": 4e-07,
+          "cache_write_price": 1e-05,
+          "fast_multiplier": 2
+        }
+      },
+      "gpt-6.2-astra": {
+        "source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+        "status": "developer_standard",
+        "note": "OpenAI 标准短上下文价。本站 Fast ×2。超过 272,000 输入 Token 时，按分组长上下文规则计费。",
+        "pricing": {
+          "platform": "openai",
+          "models": [
+            "gpt-6.2-astra"
+          ],
+          "billing_mode": "token",
+          "input_price": 8e-06,
+          "output_price": 4e-05,
+          "cache_read_price": 4.0000000000000003e-07,
+          "cache_write_price": 1e-05,
+          "fast_multiplier": 2
+        }
+      },
+      "gpt-6.2-sol": {
+        "source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+        "status": "developer_standard",
+        "note": "OpenAI 标准短上下文价。本站 Fast ×2。超过 272,000 输入 Token 时，按分组长上下文规则计费。",
+        "pricing": {
+          "platform": "openai",
+          "models": [
+            "gpt-6.2-sol"
+          ],
+          "billing_mode": "token",
+          "input_price": 2e-06,
+          "output_price": 1e-05,
+          "cache_read_price": 1.0000000000000001e-07,
+          "cache_write_price": 2.5e-06,
+          "fast_multiplier": 2
+        }
+      },
+    "gpt-6.1-sol": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "status": "developer_standard",
+      "note": "标准 Token 单价参考 OpenAI；本站 Fast ×2；Flex ×0.5。输入超过 272,000 Token 时，整次请求输入/缓存 ×2，输出 ×1.5。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-6.1-sol"
+        ],
+        "billing_mode": "token",
+        "input_price": 2e-06,
+        "output_price": 1e-05,
+        "cache_write_price": 2.5e-06,
+        "cache_read_price": 1e-07,
+        "fast_multiplier": 2,
+        "flex_multiplier": 0.5
+      }
+    },
+    "deepseek-v4.1-flash": {
+      "source": "https://www.qiniu.com/ai/models",
+      "status": "upstream_official",
+      "note": "当前七牛上游的同模型官方美元价，倍率 1；缓存价格也取自七牛公开价卡。DeepSeek 目前采用上游繁忙时段固定参考价，并非原厂自动峰谷计费。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "deepseek-v4.1-flash"
+        ],
+        "billing_mode": "token",
+        "input_price": 2.8986e-07,
+        "output_price": 1.15942e-06,
+        "cache_read_price": 5.8e-09
+      }
+    },
+    "qwen3.8-flash": {
+      "source": "https://www.qiniu.com/ai/models",
+      "status": "site_standard",
+      "note": "本站输入 $0.20/M、输出 $0.65/M、缓存读取 $0.02/M、缓存写入 $0.25/M。2026-10-21 下调本站售价；来源链接为参考资料，并非原厂官方售价。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "qwen3.8-flash"
+        ],
+        "billing_mode": "token",
+        "input_price": 2e-07,
+        "output_price": 6.5e-07,
+        "cache_read_price": 2e-08,
+        "cache_write_price": 2.5e-07
+      },
+      "reference_pricing": {
+        "platform": "openai",
+        "models": [
+          "qwen3.8-flash"
+        ],
+        "billing_mode": "token",
+        "input_price": 1.4493e-07,
+        "output_price": 4.3478e-07,
+        "cache_read_price": 1.449e-08,
+        "cache_write_price": 1.8116e-07
+      },
+      "price_decision": {
+        "date": "2026-10-21",
+        "basis": "用户要求所有模型价格更合理，并指出本地 Embedding/Reranker 偏贵；下调本地与部分本站 Token 售价，保留官方基准及已确认的按张图片分档。",
+        "prices_usd_per_million": {
+          "input_price": ".20",
+          "output_price": ".65",
+          "cache_read_price": ".02",
+          "cache_write_price": ".25"
+        }
+      },
+      "price_history": [
+        {
+          "pricing": {
+            "platform": "openai",
+            "models": [
+              "qwen3.8-flash"
+            ],
+            "billing_mode": "token",
+            "input_price": 3e-07,
+            "output_price": 9e-07,
+            "cache_read_price": 3e-08,
+            "cache_write_price": 3.75e-07
+          },
+          "price_decision": {
+            "date": "2026-10-20",
+            "basis": "用户明确要求这五个模型设置合理本站价，不要太低。",
+            "prices_usd_per_million": {
+              "input_price": ".30",
+              "output_price": ".90",
+              "cache_read_price": ".03",
+              "cache_write_price": ".375"
+            }
+          },
+          "superseded_at": "2026-10-21T11:23:57.781108+08:00"
+        }
+      ]
+    },
+    "qwen3.8-max": {
+      "source": "https://www.qiniu.com/ai/models",
+      "status": "site_standard",
+      "note": "本站输入 $2.20/M、输出 $6.60/M、缓存读取 $0.275/M、缓存写入 $2.75/M。2026-10-21 下调本站售价；来源链接为参考资料，并非原厂官方售价。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "qwen3.8-max"
+        ],
+        "billing_mode": "token",
+        "input_price": 2.2e-06,
+        "output_price": 6.6e-06,
+        "cache_read_price": 2.75e-07,
+        "cache_write_price": 2.75e-06
+      },
+      "reference_pricing": {
+        "platform": "openai",
+        "models": [
+          "qwen3.8-max"
+        ],
+        "billing_mode": "token",
+        "input_price": 1.73913e-06,
+        "output_price": 5.21739e-06,
+        "cache_read_price": 2.1739e-07,
+        "cache_write_price": 2.17391e-06
+      },
+      "price_decision": {
+        "date": "2026-10-21",
+        "basis": "用户要求所有模型价格更合理，并指出本地 Embedding/Reranker 偏贵；下调本地与部分本站 Token 售价，保留官方基准及已确认的按张图片分档。",
+        "prices_usd_per_million": {
+          "input_price": "2.20",
+          "output_price": "6.60",
+          "cache_read_price": ".275",
+          "cache_write_price": "2.75"
+        }
+      },
+      "price_history": [
+        {
+          "pricing": {
+            "platform": "openai",
+            "models": [
+              "qwen3.8-max"
+            ],
+            "billing_mode": "token",
+            "input_price": 3.5e-06,
+            "output_price": 1.05e-05,
+            "cache_read_price": 4.375e-07,
+            "cache_write_price": 4.375e-06
+          },
+          "price_decision": {
+            "date": "2026-10-20",
+            "basis": "用户明确要求这五个模型设置合理本站价，不要太低。",
+            "prices_usd_per_million": {
+              "input_price": "3.50",
+              "output_price": "10.50",
+              "cache_read_price": ".4375",
+              "cache_write_price": "4.375"
+            }
+          },
+          "superseded_at": "2026-10-21T11:23:57.781133+08:00"
+        }
+      ]
+    },
+    "qwen3.7-text-embedding": {
+      "source": "https://platform.qianwenai.com/docs/api-reference/text-embedding/openai-embedding",
+      "status": "site_standard",
+      "note": "千问 qwen3.7-text-embedding 文本向量。本站输入 $0.04/M，输出免费。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "qwen3.7-text-embedding"
+        ],
+        "billing_mode": "token",
+        "input_price": 4e-08,
+        "output_price": 0.0
+      },
+      "price_decision": {
+        "date": "2026-12-10",
+        "basis": "更换上游后沿用同类接口的本站输入单价。",
+        "prices_usd_per_million": {
+          "input_price": "0.04",
+          "output_price": "0"
+        }
+      }
+    },
+    "qwen3.7-text-rerank": {
+      "source": "https://platform.qianwenai.com/docs/api-reference/rerank/openai-rerank",
+      "status": "site_standard",
+      "note": "千问 qwen3.7-text-rerank 文本重排。本站输入 $0.06/M，输出免费。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "qwen3.7-text-rerank"
+        ],
+        "billing_mode": "token",
+        "input_price": 6e-08,
+        "output_price": 0.0
+      },
+      "price_decision": {
+        "date": "2026-12-10",
+        "basis": "更换上游后沿用同类接口的本站输入单价。",
+        "prices_usd_per_million": {
+          "input_price": "0.06",
+          "output_price": "0"
+        }
+      }
+    },
+    "gpt-image-2": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "status": "site_image",
+      "note": "本站按实际生成张数收费：1K $0.1、2K $0.2、4K $0.35/张。按模型及分辨率分别定价；不是原厂固定张价。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-image-2"
+        ],
+        "billing_mode": "image",
+        "per_request_price": 0.1,
+        "intervals": [
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "1K",
+            "per_request_price": 0.1,
+            "sort_order": 0
+          },
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "2K",
+            "per_request_price": 0.2,
+            "sort_order": 1
+          },
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "4K",
+            "per_request_price": 0.35,
+            "sort_order": 2
+          }
+        ]
+      },
+      "reference_pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-image-2"
+        ],
+        "billing_mode": "image",
+        "per_request_price": 0.067,
+        "intervals": [
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "1K",
+            "input_price": null,
+            "output_price": null,
+            "cache_write_price": null,
+            "cache_write_1h_price": null,
+            "cache_read_price": null,
+            "input_multiplier": null,
+            "output_multiplier": null,
+            "cache_write_multiplier": null,
+            "cache_read_multiplier": null,
+            "per_request_price": 0.067,
+            "sort_order": 0,
+            "created_at": "0001-01-01T00:00:00Z",
+            "updated_at": "0001-01-01T00:00:00Z"
+          },
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "2K",
+            "input_price": null,
+            "output_price": null,
+            "cache_write_price": null,
+            "cache_write_1h_price": null,
+            "cache_read_price": null,
+            "input_multiplier": null,
+            "output_multiplier": null,
+            "cache_write_multiplier": null,
+            "cache_read_multiplier": null,
+            "per_request_price": 0.101,
+            "sort_order": 1,
+            "created_at": "0001-01-01T00:00:00Z",
+            "updated_at": "0001-01-01T00:00:00Z"
+          },
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "4K",
+            "input_price": null,
+            "output_price": null,
+            "cache_write_price": null,
+            "cache_write_1h_price": null,
+            "cache_read_price": null,
+            "input_multiplier": null,
+            "output_multiplier": null,
+            "cache_write_multiplier": null,
+            "cache_read_multiplier": null,
+            "per_request_price": 0.151,
+            "sort_order": 2,
+            "created_at": "0001-01-01T00:00:00Z",
+            "updated_at": "0001-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "price_decision": {
+        "date": "2026-10-20",
+        "basis": "用户明确要求图片按张算、有区别，价格不要太低。",
+        "prices_usd_per_image": {
+          "1K": 0.1,
+          "2K": 0.2,
+          "4K": 0.35
+        }
+      }
+    },
+    "gpt-image-2.5-flare": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "status": "site_image",
+      "note": "本站按实际生成张数收费：1K $0.15、2K $0.3、4K $0.5/张。按模型及分辨率分别定价；不是原厂固定张价。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-image-2.5-flare"
+        ],
+        "billing_mode": "image",
+        "per_request_price": 0.15,
+        "intervals": [
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "1K",
+            "per_request_price": 0.15,
+            "sort_order": 0
+          },
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "2K",
+            "per_request_price": 0.3,
+            "sort_order": 1
+          },
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "4K",
+            "per_request_price": 0.5,
+            "sort_order": 2
+          }
+        ]
+      },
+      "reference_pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-image-2.5-flare"
+        ],
+        "billing_mode": "image",
+        "per_request_price": 0.067,
+        "intervals": [
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "1K",
+            "input_price": null,
+            "output_price": null,
+            "cache_write_price": null,
+            "cache_write_1h_price": null,
+            "cache_read_price": null,
+            "input_multiplier": null,
+            "output_multiplier": null,
+            "cache_write_multiplier": null,
+            "cache_read_multiplier": null,
+            "per_request_price": 0.067,
+            "sort_order": 0,
+            "created_at": "0001-01-01T00:00:00Z",
+            "updated_at": "0001-01-01T00:00:00Z"
+          },
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "2K",
+            "input_price": null,
+            "output_price": null,
+            "cache_write_price": null,
+            "cache_write_1h_price": null,
+            "cache_read_price": null,
+            "input_multiplier": null,
+            "output_multiplier": null,
+            "cache_write_multiplier": null,
+            "cache_read_multiplier": null,
+            "per_request_price": 0.101,
+            "sort_order": 1,
+            "created_at": "0001-01-01T00:00:00Z",
+            "updated_at": "0001-01-01T00:00:00Z"
+          },
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "4K",
+            "input_price": null,
+            "output_price": null,
+            "cache_write_price": null,
+            "cache_write_1h_price": null,
+            "cache_read_price": null,
+            "input_multiplier": null,
+            "output_multiplier": null,
+            "cache_write_multiplier": null,
+            "cache_read_multiplier": null,
+            "per_request_price": 0.151,
+            "sort_order": 2,
+            "created_at": "0001-01-01T00:00:00Z",
+            "updated_at": "0001-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "price_decision": {
+        "date": "2026-10-20",
+        "basis": "用户明确要求图片按张算、有区别，价格不要太低。",
+        "prices_usd_per_image": {
+          "1K": 0.15,
+          "2K": 0.3,
+          "4K": 0.5
+        }
+      }
+    },
+    "gpt-image-2.5-sunburst": {
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "status": "site_image",
+      "note": "本站按实际生成张数收费：1K $0.2、2K $0.4、4K $0.7/张。按模型及分辨率分别定价；不是原厂固定张价。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-image-2.5-sunburst"
+        ],
+        "billing_mode": "image",
+        "per_request_price": 0.2,
+        "intervals": [
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "1K",
+            "per_request_price": 0.2,
+            "sort_order": 0
+          },
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "2K",
+            "per_request_price": 0.4,
+            "sort_order": 1
+          },
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "4K",
+            "per_request_price": 0.7,
+            "sort_order": 2
+          }
+        ]
+      },
+      "reference_pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-image-2.5-sunburst"
+        ],
+        "billing_mode": "image",
+        "per_request_price": 0.067,
+        "intervals": [
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "1K",
+            "input_price": null,
+            "output_price": null,
+            "cache_write_price": null,
+            "cache_write_1h_price": null,
+            "cache_read_price": null,
+            "input_multiplier": null,
+            "output_multiplier": null,
+            "cache_write_multiplier": null,
+            "cache_read_multiplier": null,
+            "per_request_price": 0.067,
+            "sort_order": 0,
+            "created_at": "0001-01-01T00:00:00Z",
+            "updated_at": "0001-01-01T00:00:00Z"
+          },
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "2K",
+            "input_price": null,
+            "output_price": null,
+            "cache_write_price": null,
+            "cache_write_1h_price": null,
+            "cache_read_price": null,
+            "input_multiplier": null,
+            "output_multiplier": null,
+            "cache_write_multiplier": null,
+            "cache_read_multiplier": null,
+            "per_request_price": 0.101,
+            "sort_order": 1,
+            "created_at": "0001-01-01T00:00:00Z",
+            "updated_at": "0001-01-01T00:00:00Z"
+          },
+          {
+            "min_tokens": 0,
+            "max_tokens": null,
+            "tier_label": "4K",
+            "input_price": null,
+            "output_price": null,
+            "cache_write_price": null,
+            "cache_write_1h_price": null,
+            "cache_read_price": null,
+            "input_multiplier": null,
+            "output_multiplier": null,
+            "cache_write_multiplier": null,
+            "cache_read_multiplier": null,
+            "per_request_price": 0.151,
+            "sort_order": 2,
+            "created_at": "0001-01-01T00:00:00Z",
+            "updated_at": "0001-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "price_decision": {
+        "date": "2026-10-20",
+        "basis": "用户明确要求图片按张算、有区别，价格不要太低。",
+        "prices_usd_per_image": {
+          "1K": 0.2,
+          "2K": 0.4,
+          "4K": 0.7
+        }
+      }
+    },
+    "Nemotron-3.5": {
+      "source": "https://docs.api.nvidia.com/nim/docs/product",
+      "status": "site_standard",
+      "note": "本站输入 $0.20/M、输出 $0.70/M、缓存读取 $0.02/M、缓存写入 $0.25/M。2026-10-21 下调本站售价；来源链接为参考资料，并非原厂官方售价。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "Nemotron-3.5"
+        ],
+        "billing_mode": "token",
+        "input_price": 2e-07,
+        "output_price": 7e-07,
+        "cache_read_price": 2e-08,
+        "cache_write_price": 2.5e-07
+      },
+      "reference_pricing": {
+        "platform": "openai",
+        "models": [
+          "Nemotron-3.5"
+        ],
+        "billing_mode": "token",
+        "input_price": 2.8986e-07,
+        "output_price": 8.6956e-07,
+        "cache_write_price": 3.6232e-07,
+        "cache_read_price": 2.898e-08
+      },
+      "price_decision": {
+        "date": "2026-10-21",
+        "basis": "用户要求所有模型价格更合理，并指出本地 Embedding/Reranker 偏贵；下调本地与部分本站 Token 售价，保留官方基准及已确认的按张图片分档。",
+        "prices_usd_per_million": {
+          "input_price": ".20",
+          "output_price": ".70",
+          "cache_read_price": ".02",
+          "cache_write_price": ".25"
+        }
+      },
+      "price_history": [
+        {
+          "pricing": {
+            "platform": "openai",
+            "models": [
+              "Nemotron-3.5"
+            ],
+            "billing_mode": "token",
+            "input_price": 5e-07,
+            "output_price": 1.5e-06,
+            "cache_read_price": 5e-08,
+            "cache_write_price": 6.25e-07
+          },
+          "price_decision": {
+            "date": "2026-10-20",
+            "basis": "用户明确要求这五个模型设置合理本站价，不要太低。",
+            "prices_usd_per_million": {
+              "input_price": ".50",
+              "output_price": "1.50",
+              "cache_read_price": ".05",
+              "cache_write_price": ".625"
+            }
+          },
+          "superseded_at": "2026-10-21T11:23:57.781148+08:00"
+        }
+      ]
+    },
+    "image_recognition": {
+      "source": "https://aerisun.top/sub2api/api-guide.html#vision",
+      "status": "site_image",
+      "note": "本站识图工具按实际处理图片张数计费，$0.002/张，不另叠加识图模型 Token 费。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "image_recognition"
+        ],
+        "billing_mode": "image",
+        "per_request_price": 0.002
+      }
+    },
+    "gpt-6.1-terra": {
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra",
+      "status": "developer_standard",
+      "checked_at": "2026-10-27",
+      "note": "标准 Token 单价参考 OpenAI；本站 Fast ×2；Flex ×0.5。输入超过 272,000 Token 时，整次请求输入/缓存 ×2，输出 ×1.5。现有 Codex 通道最大上下文为 872,000 Token。",
+      "pricing": {
+        "platform": "openai",
+        "models": [
+          "gpt-6.1-terra"
+        ],
+        "billing_mode": "token",
+        "input_price": 1e-06,
+        "output_price": 5e-06,
+        "cache_write_price": 1.25e-06,
+        "cache_read_price": 5e-08,
+        "fast_multiplier": 2,
+        "flex_multiplier": 0.5
+      }
+    }
+  },
+  "delegated_capabilities": {
+    "image_generation": {
+      "source": "https://aerisun.top/sub2api/api-guide.html#vision",
+      "status": "site_image",
+      "note": "按所选 GPT Image 型号、分辨率与实际生成张数计费；选型入口不再另收一次费用。"
+    },
+    "web_search": {
+      "source": "https://aerisun.top/sub2api/api-guide.html#vision",
+      "status": "site_standard",
+      "note": "本站联网搜索工具，当前默认 $0.01/次；按现有工具账单规则计费。"
+    }
+  },
+  "site_fast_policy": {
+    "multiplier": 2,
+    "effective_date": "2026-10-30",
+    "scope": "Codex text models",
+    "source": "Owner instruction; site service-tier price, not OpenAI subscription pricing."
+  }
+}

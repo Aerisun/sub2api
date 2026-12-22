@@ -1,6 +1,7 @@
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChannelStatusV1View from '../ChannelStatusV1View.vue'
+import MonitorCardGrid from '@/components/user/monitor/MonitorCardGrid.vue'
 
 const { list } = vi.hoisted(() => ({ list: vi.fn() }))
 vi.mock('@/api/channelMonitor', () => ({ list, status: vi.fn() }))
@@ -24,6 +25,13 @@ beforeEach(() => { vi.useFakeTimers(); localStorage.clear(); list.mockReset().mo
 afterEach(() => { wrapper?.unmount(); vi.useRealTimers(); localStorage.clear() })
 
 describe('channel monitor refresh interval', () => {
+  it('shows only the 大一统 monitors', async () => {
+    const publicMonitor = { id: 1, group_name: '大一统' }
+    list.mockResolvedValueOnce({ items: [publicMonitor, { id: 2, group_name: 'VIP 客户' }] })
+    wrapper = mountView(); await flushPromises()
+    expect(wrapper.findComponent(MonitorCardGrid).props('items')).toEqual([publicMonitor])
+  })
+
   it('keeps automatic refresh disabled after reopening the page', async () => {
     wrapper = mountView(); await flushPromises()
     await wrapper.get('.disable').trigger('click')

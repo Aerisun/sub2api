@@ -18,7 +18,7 @@ func TestOpenCodeGoDefaultProtocolRules(t *testing.T) {
 		{"minimax-m3", APIProtocolAnthropic},
 		{"qwen3.8-max", APIProtocolAnthropic},
 		{"qwen3.7-plus", APIProtocolAnthropic},
-		{"glm-5.3", APIProtocolChatCompletions},
+		{"glm-5.1", APIProtocolChatCompletions},
 		{"kimi-k3", APIProtocolChatCompletions},
 		{"deepseek-v4-pro", APIProtocolChatCompletions},
 		{"mimo-v2.5-pro", APIProtocolChatCompletions},
@@ -237,7 +237,10 @@ func TestDefaultOpenCodeGoModelIDsCoverDocumentedCatalog(t *testing.T) {
 	ids := DefaultOpenCodeGoModelIDs()
 	require.Contains(t, ids, "grok-4.6")
 	require.Contains(t, ids, "minimax-m3")
-	require.Contains(t, ids, "glm-5.3")
+	require.Contains(t, ids, "glm-5.1")
+	require.NotContains(t, ids, "glm-5.2")
+	require.NotContains(t, ids, "glm-5.3")
+	require.NotContains(t, ids, "glm-5.3-flash")
 	require.NotEmpty(t, ids)
 }
 

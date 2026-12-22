@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
@@ -55,7 +54,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		}
 		return &OpenAIForwardResult{Model: res.Model, Stream: stream, Duration: res.Duration}, nil
 	}
-	if shouldForwardOpenAIResponsesViaRawChatCompletions(account) {
+	if shouldForwardOpenAIResponsesViaRawChatCompletionsForBody(account, body) {
 		SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")
 	}
 	setCodexToolNameReverse(c, nil)
@@ -70,7 +69,11 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(routingModel) {
 		return nil, writeOpenCodeUnsupportedModelError(c, true, routingModel)
 	}
-	switch s.resolveUpstreamProtocolFor(ctx, account, APIProtocolAnthropic, routingModel) {
+	protocol := s.resolveUpstreamProtocolFor(ctx, account, APIProtocolAnthropic, routingModel)
+	if protocol == APIProtocolResponses && auxiliaryImageBridgeEnabled(account, gjson.GetBytes(body, "model").String()) {
+		protocol = APIProtocolChatCompletions
+	}
+	switch protocol {
 	case APIProtocolAnthropic:
 		// 上游为供应商原生 Anthropic 端点：/v1/messages 零转换直通（仅模型名映射 +
 		// 少量 body 清洗），完整保留 thinking / tool_use / cache 语义。
@@ -119,8 +122,16 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			compatPromptCacheInjected = true
 		}
 	}
-	if promptCacheKey == "" && shouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
+	compatCacheEnabled := shouldAutoInjectPromptCacheKeyForCompat(upstreamModel)
+	if promptCacheKey == "" && compatCacheEnabled {
 		promptCacheKey = promptCacheKeyFromAnthropicMetadataSession(&anthropicReq)
+		// Some extensions send only this header. An ephemeral cache_control
+		// marker moves on every turn. Prefer the session for stateless replay.
+		if promptCacheKey == "" && account.UsesOpenAICodexProtocol() {
+			if session := ClaudeCodeSessionIDFromHeader(c); session != "" {
+				promptCacheKey = "anthropic-header-" + hashSensitiveValueForLog(session)
+			}
+		}
 		if promptCacheKey == "" {
 			promptCacheKey = deriveAnthropicCacheControlPromptCacheKey(&anthropicReq)
 		}
@@ -136,7 +147,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		compatPromptCacheInjected = promptCacheKey != ""
 	}
 	compatReplayTrimmed := false
-	compatReplayGuardEnabled := shouldAutoInjectPromptCacheKeyForCompat(upstreamModel)
+	compatReplayGuardEnabled := compatCacheEnabled && !usesMessageBoundaryPromptCache(upstreamModel)
 	compatContinuationEnabled := openAICompatContinuationEnabled(account, upstreamModel)
 	previousResponseID := ""
 	if compatContinuationEnabled {
@@ -144,7 +155,6 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	}
 	compatContinuationDisabled := compatContinuationEnabled &&
 		s.isOpenAICompatSessionContinuationDisabled(ctx, c, account, promptCacheKey)
-	compatTurnState := ""
 	// ChatGPT/Codex credentials rely on session_id + x-codex-turn-state; trimming to a
 	// sliding 12-message window makes the cached prefix stall at system/tools.
 	// Keep full replay there so upstream prompt caching can grow turn by turn.
@@ -164,20 +174,31 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	responsesReq.Stream = true
 	isStream := true
 
-	// 3b. Handle BetaFastMode → service_tier: "priority"
-	if containsBetaToken(c.GetHeader("anthropic-beta"), claude.BetaFastMode) {
-		responsesReq.ServiceTier = "priority"
+	// The explicit common API field takes precedence over client speed hints.
+	tier, tierErr := ValidateOpenAIServiceTierField(body)
+	if tierErr != nil {
+		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", tierErr.Error())
+		return nil, tierErr
 	}
+	// The old setup guide set X-Sub2API-GPT-Fast unconditionally. Neither
+	// that legacy header nor a beta capability flag is a per-turn opt-in.
+	if tier == "" && strings.EqualFold(strings.TrimSpace(gjson.GetBytes(body, "speed").String()), "fast") {
+		tier = OpenAIFastTierPriority
+	}
+	responsesReq.ServiceTier = tier
 
 	responsesReq.Model = upstreamModel
 	if responsesReq.Reasoning != nil {
 		responsesReq.Reasoning.Effort = openAICompatAnthropicReasoningEffort(&anthropicReq, upstreamModel, responsesReq.Reasoning.Effort)
+		if (isOpenAIGPT6Model(upstreamModel) || isOpenAIGPT56Model(upstreamModel)) && responsesReq.Reasoning.Effort != "none" {
+			responsesReq.Reasoning.Summary = "detailed"
+		}
 	}
 	if previousResponseID != "" {
 		responsesReq.PreviousResponseID = previousResponseID
 		trimAnthropicCompatResponsesInputToLatestTurn(responsesReq)
 	}
-	if compatReplayGuardEnabled && !account.UsesOpenAICodexProtocol() {
+	if compatCacheEnabled && !account.UsesOpenAICodexProtocol() {
 		appendOpenAICompatClaudeCodeTodoGuard(responsesReq)
 	}
 
@@ -207,11 +228,6 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			zap.String("compat_previous_response_id", truncateOpenAIWSLogValue(previousResponseID, openAIWSIDValueMaxLen)),
 		)
 	}
-	if compatTurnState != "" {
-		logFields = append(logFields, zap.Bool("compat_turn_state_attached", true))
-	}
-	logger.L().Debug("openai messages: model mapping applied", logFields...)
-
 	// 4. Marshal Responses request body, then apply the ChatGPT/Codex transform.
 	responsesBody, err := json.Marshal(responsesReq)
 	if err != nil {
@@ -254,7 +270,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			return nil, err
 		}
 		ensureCodexOAuthInstructionsField(reqBody)
-		if shouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
+		if compatCacheEnabled {
 			appendOpenAICompatClaudeCodeTodoGuardToRequestBody(reqBody)
 		}
 		if codexResult.NormalizedModel != "" {
@@ -265,8 +281,10 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		}
 		applyCodexAccountIdentityClientMetadataMap(reqBody, codexAccountIdentitySource(c, account), apiKeyID)
 		delete(reqBody, "prompt_cache_key")
-		if shouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
-			compatTurnState = s.getOpenAICompatSessionTurnState(ctx, c, account, promptCacheKey)
+		if compatCacheEnabled && promptCacheKey != "" && usesMessageBoundaryPromptCache(upstreamModel) {
+			// Keep the legacy bridge header-only. Current Codex models also get
+			// the same scoped key in the request as in the session header.
+			reqBody["prompt_cache_key"] = generateSessionUUID(isolateOpenAIUpstreamSessionID(apiKeyID, codexAccountIdentitySource(c, account), promptCacheKey))
 		}
 		// OAuth codex transform forces stream=true upstream, so always use
 		// the streaming response handler regardless of what the client asked.
@@ -329,6 +347,18 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	}
 	responsesBody = updatedBody
 	responsesReq.ServiceTier = normalizedOpenAIServiceTierValue(gjson.GetBytes(responsesBody, "service_tier").String())
+	// Opaque routing hints are specific to a model and its final configuration.
+	// Read the post-policy values so a tier/effort override cannot mix them.
+	var compatTurnState, turnStateKey string
+	if account.UsesOpenAICodexProtocol() && account.Platform != PlatformGrok && compatCacheEnabled && promptCacheKey != "" {
+		turnStateKey = promptCacheKey + "\x00messages:" + upstreamModel + ":" +
+			gjson.GetBytes(responsesBody, "reasoning.effort").String() + ":" + responsesReq.ServiceTier
+		compatTurnState = s.getOpenAICompatSessionTurnState(ctx, c, account, turnStateKey)
+	}
+	if compatTurnState != "" {
+		logFields = append(logFields, zap.Bool("compat_turn_state_attached", true))
+	}
+	logger.L().Debug("openai messages: model mapping applied", logFields...)
 	grokCacheIdentity := ""
 	if account.Platform == PlatformGrok {
 		grokIntentBody := responsesBody
@@ -498,15 +528,15 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			return nil, foErr
 		}
 		// Non-failover error: return Anthropic-formatted error to client
-		return s.handleAnthropicErrorResponse(resp, c, account, billingModel)
+		return s.handleAnthropicErrorResponse(resp, c, account, respBody, billingModel)
 	}
 	if account.Platform == PlatformGrok && account.Type == AccountTypeOAuth && !account.IsShadow() {
 		s.updateGrokUsageFromResponse(withGrokTeamRateLimitModel(ctx, upstreamModel), account, resp.Header, resp.StatusCode)
 	}
 
-	if account.UsesOpenAICodexProtocol() && promptCacheKey != "" {
+	if turnStateKey != "" {
 		if turnState := strings.TrimSpace(resp.Header.Get("x-codex-turn-state")); turnState != "" {
-			s.bindOpenAICompatSessionTurnState(ctx, c, account, promptCacheKey, turnState)
+			s.bindOpenAICompatSessionTurnState(ctx, c, account, turnStateKey, turnState)
 		}
 	}
 
@@ -582,9 +612,31 @@ func (s *OpenAIGatewayService) handleAnthropicErrorResponse(
 	resp *http.Response,
 	c *gin.Context,
 	account *Account,
+	upstreamBody []byte,
 	requestedModel ...string,
 ) (*OpenAIForwardResult, error) {
+	if isOpenAIContextWindowError("", upstreamBody) {
+		if hit, _, _ := detectOpenAICyberPolicy(upstreamBody); !hit {
+			body := s.redactAgentIdentitySensitiveBody(c.Request.Context(), account, upstreamBody)
+			message := sanitizeUpstreamErrorMessage(extractUpstreamErrorMessage(body))
+			setOpsUpstreamError(c, resp.StatusCode, message, "")
+			MarkResponseCommitted(c)
+			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", anthropicContextWindowMessage(message))
+			return nil, fmt.Errorf("upstream context window exceeded: %s", message)
+		}
+	}
 	return s.handleCompatErrorResponse(resp, c, account, writeAnthropicError, requestedModel...)
+}
+
+func anthropicContextWindowMessage(message string) string {
+	const limitMessage = "prompt is too long"
+	if message == "" {
+		return limitMessage
+	}
+	if strings.HasPrefix(strings.ToLower(message), limitMessage) {
+		return message
+	}
+	return limitMessage + ": " + message
 }
 
 // handleAnthropicBufferedStreamingResponse reads all Responses SSE events from
@@ -658,6 +710,11 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 			MarkResponseCommitted(c)
 			writeAnthropicError(c, status, errType, errMsg)
 			return nil, fmt.Errorf("upstream response failed (passthrough): %s", errMsg)
+		}
+		if isOpenAIContextWindowError(message, payload) {
+			MarkResponseCommitted(c)
+			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", anthropicContextWindowMessage(message))
+			return nil, fmt.Errorf("upstream context window exceeded: %s", message)
 		}
 		writeAnthropicError(c, http.StatusBadGateway, "api_error", message)
 		return nil, fmt.Errorf("upstream response failed: %s", message)
@@ -955,7 +1012,8 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	var firstTokenMs *int
 	firstChunk := true
 	clientDisconnected := false
-	clientOutputStarted := false
+	clientOutputStarted := c.Writer.Written()
+	var pendingStart []apicompat.AnthropicStreamEvent
 	var streamFailoverErr error
 	var streamNonFailoverErr error
 	terminalEventType := ""
@@ -1086,6 +1144,10 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 				}
 				message = s.recordOpenAIStreamUpstreamError(c, account, false, requestID, "http_error", payloadBytes, message)
 				errStatus, errType, errMsg := http.StatusBadGateway, "api_error", message
+				if isOpenAIContextWindowError(message, payloadBytes) {
+					errStatus, errType, errMsg = http.StatusBadRequest, "invalid_request_error", anthropicContextWindowMessage(message)
+					MarkResponseCommitted(c)
+				}
 				// 统一走语义状态推断 + body 归一化（与 /v1/responses 路径一致），
 				// 使按错误码配置的透传规则可命中。
 				if status, et, em, matched := applyOpenAIStreamFailedErrorPassthroughRule(
@@ -1115,6 +1177,16 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 
 		// Convert to Anthropic events
 		events := apicompat.ResponsesEventToAnthropicEvents(&event, state)
+		// A response.created event alone does not mean the upstream accepted the
+		// prompt. Keep the HTTP status available until there is model output.
+		if !clientOutputStarted && len(events) == 1 && events[0].Type == "message_start" {
+			pendingStart = events
+			return isTerminalEvent
+		}
+		if len(events) > 0 && len(pendingStart) > 0 {
+			events = append(pendingStart, events...)
+			pendingStart = nil
+		}
 		if !clientDisconnected {
 			for _, evt := range events {
 				sse, err := apicompat.ResponsesAnthropicEventToSSE(evt)
@@ -1151,7 +1223,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			return resultWithUsage(), streamNonFailoverErr
 		}
 		if finalEvents := apicompat.FinalizeResponsesAnthropicStream(state); len(finalEvents) > 0 && !clientDisconnected {
-			for _, evt := range finalEvents {
+			for _, evt := range append(pendingStart, finalEvents...) {
 				sse, err := apicompat.ResponsesAnthropicEventToSSE(evt)
 				if err != nil {
 					continue
@@ -1184,6 +1256,9 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 		}
 	}
 	missingTerminalErr := func() (*OpenAIForwardResult, error) {
+		if errors.Is(c.Request.Context().Err(), context.Canceled) {
+			clientDisconnected = true
+		}
 		result := resultWithUsage()
 		if clientDisconnected {
 			return result, fmt.Errorf("stream usage incomplete: missing terminal event")
@@ -1328,7 +1403,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			return resultWithUsage(), fmt.Errorf("stream data interval timeout")
 
 		case <-keepaliveCh:
-			if clientDisconnected {
+			if clientDisconnected || !clientOutputStarted {
 				continue
 			}
 			if time.Since(lastDataAt) < keepaliveInterval {
@@ -1352,6 +1427,9 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 
 // writeAnthropicError writes an error response in Anthropic Messages API format.
 func writeAnthropicError(c *gin.Context, statusCode int, errType, message string) {
+	if writeChatImageStreamError(c, statusCode, errType, message, "", "") {
+		return
+	}
 	c.JSON(statusCode, gin.H{
 		"type": "error",
 		"error": gin.H{

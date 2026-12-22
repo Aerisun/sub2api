@@ -135,6 +135,7 @@ type upstreamClientEntry struct {
 	protocolMode string       // 协议模式（default/long_stream_h2/openai_h1/openai_h2/openai_h1_fallback）
 	lastUsed     int64        // 最后使用时间戳（纳秒），用于 LRU 淘汰
 	inFlight     int64        // 当前进行中的请求数，>0 时不可淘汰
+	retired      atomic.Bool  // Stop reuse after an explicit route rejection; active bodies finish.
 }
 
 type openAIHTTP2FallbackState struct {
@@ -167,6 +168,7 @@ type httpUpstreamService struct {
 	clients map[string]*upstreamClientEntry // 客户端缓存池，key 由隔离策略决定
 	// OpenAI 走 HTTP/HTTPS 代理时的 H2->H1 回退状态（key=标准化 proxyKey）
 	openAIHTTP2Fallbacks sync.Map
+	proxyRoutes          *proxyRouteGenerations
 }
 
 // NewHTTPUpstream 创建通用 HTTP 上游服务
@@ -178,9 +180,14 @@ type httpUpstreamService struct {
 // 返回:
 //   - service.HTTPUpstream 接口实现
 func NewHTTPUpstream(cfg *config.Config) service.HTTPUpstream {
+	var routes *proxyRouteGenerations
+	if cfg != nil && cfg.Gateway.ProxyRouteStateFile != "" {
+		routes = newProxyRouteGenerations(cfg.Gateway.ProxyRouteStateFile)
+	}
 	return &httpUpstreamService{
-		cfg:     cfg,
-		clients: make(map[string]*upstreamClientEntry),
+		cfg:         cfg,
+		clients:     make(map[string]*upstreamClientEntry),
+		proxyRoutes: routes,
 	}
 }
 
@@ -234,6 +241,9 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 	resp.Body = wrapTrackedBody(resp.Body, func() {
 		atomic.AddInt64(&entry.inFlight, -1)
 		atomic.StoreInt64(&entry.lastUsed, time.Now().UnixNano())
+		if entry.retired.Load() {
+			entry.client.CloseIdleConnections()
+		}
 	})
 
 	return resp, nil
@@ -291,6 +301,9 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 	resp.Body = wrapTrackedBody(resp.Body, func() {
 		atomic.AddInt64(&entry.inFlight, -1)
 		atomic.StoreInt64(&entry.lastUsed, time.Now().UnixNano())
+		if entry.retired.Load() {
+			entry.client.CloseIdleConnections()
+		}
 	})
 
 	return resp, nil
@@ -563,7 +576,8 @@ func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, accountID i
 	settings = s.applyProfilePoolSettings(settings, upstreamProfile)
 	// TLS 指纹客户端使用独立的缓存键，加 "tls:" 前缀
 	cacheKey := "tls:" + buildCacheKey(isolation, proxyKey, accountID, upstreamProtocolModeDefault)
-	poolKey := buildPoolKey(settings, upstreamProtocolModeDefault) + ":tls"
+	basePoolKey := buildPoolKey(settings, upstreamProtocolModeDefault) + ":tls"
+	poolKey := s.proxyRoutePoolKey(proxyKey, basePoolKey)
 
 	now := time.Now()
 	nowUnix := now.UnixNano()
@@ -583,6 +597,7 @@ func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, accountID i
 
 	// 写锁慢路径
 	s.mu.Lock()
+	poolKey = s.proxyRoutePoolKey(proxyKey, basePoolKey)
 	if entry, ok := s.clients[cacheKey]; ok {
 		if s.shouldReuseEntry(entry, isolation, proxyKey, poolKey) {
 			atomic.StoreInt64(&entry.lastUsed, nowUnix)
@@ -724,10 +739,16 @@ func (s *httpUpstreamService) getClientEntry(proxyURL string, accountID int64, a
 	protocolMode := s.resolveProtocolMode(profile, proxyKey, parsedProxy)
 	settings := s.resolvePoolSettings(isolation, accountConcurrency)
 	settings = s.applyProfilePoolSettings(settings, profile)
+	if protocolMode == upstreamProtocolModeOpenAIH2 && s.cfg != nil && s.cfg.Gateway.OpenAIHTTP2.IdleConnTimeoutSeconds > 0 {
+		// H2 PING probes remain enabled. HTTP/1.1 and fallback transports retain
+		// their existing shorter idle limit, including native Gemini traffic.
+		settings.idleConnTimeout = time.Duration(s.cfg.Gateway.OpenAIHTTP2.IdleConnTimeoutSeconds) * time.Second
+	}
 	// 构建缓存键（根据隔离策略不同）
 	cacheKey := buildCacheKey(isolation, proxyKey, accountID, protocolMode)
 	// 构建连接池配置键（用于检测配置变更）
-	poolKey := buildPoolKey(settings, protocolMode)
+	basePoolKey := buildPoolKey(settings, protocolMode)
+	poolKey := s.proxyRoutePoolKey(proxyKey, basePoolKey)
 
 	now := time.Now()
 	nowUnix := now.UnixNano()
@@ -746,6 +767,7 @@ func (s *httpUpstreamService) getClientEntry(proxyURL string, accountID int64, a
 
 	// 写锁慢路径：创建或重建客户端
 	s.mu.Lock()
+	poolKey = s.proxyRoutePoolKey(proxyKey, basePoolKey)
 	if entry, ok := s.clients[cacheKey]; ok {
 		if s.shouldReuseEntry(entry, isolation, proxyKey, poolKey) {
 			atomic.StoreInt64(&entry.lastUsed, nowUnix)
@@ -822,9 +844,29 @@ func (s *httpUpstreamService) shouldReuseEntry(entry *upstreamClientEntry, isola
 func (s *httpUpstreamService) removeClientLocked(key string, entry *upstreamClientEntry) {
 	delete(s.clients, key)
 	if entry != nil && entry.client != nil {
+		entry.retired.Store(true)
 		// 关闭空闲连接，释放系统资源
 		// 注意：这不会中断活跃连接
 		entry.client.CloseIdleConnections()
+	}
+}
+
+// InvalidateConnectionPool replaces the transport for subsequent requests while
+// leaving existing response bodies alive. This also covers multiplexed HTTP/2:
+// merely closing idle connections would let new streams reuse the old route.
+func (s *httpUpstreamService) InvalidateConnectionPool(proxyURL string, accountID int64) {
+	proxyKey, _, err := normalizeProxyURL(proxyURL)
+	if err != nil {
+		return
+	}
+	base := buildCacheKey(s.getIsolationMode(), proxyKey, accountID, upstreamProtocolModeDefault)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, entry := range s.clients {
+		plain := strings.TrimPrefix(key, "tls:")
+		if entry.proxyKey == proxyKey && (plain == base || strings.HasPrefix(plain, base+"|proto:")) {
+			s.removeClientLocked(key, entry)
+		}
 	}
 }
 
@@ -969,7 +1011,7 @@ func (s *httpUpstreamService) resolvePoolSettings(isolation string, accountConcu
 
 func (s *httpUpstreamService) applyProfilePoolSettings(settings poolSettings, profile service.HTTPUpstreamProfile) poolSettings {
 	switch profile {
-	case service.HTTPUpstreamProfileOpenAI:
+	case service.HTTPUpstreamProfileOpenAI, service.HTTPUpstreamProfileOpenAIHTTP1:
 		settings.responseHeaderTimeout = 0
 		if s != nil && s.cfg != nil && s.cfg.Gateway.OpenAIResponseHeaderTimeout > 0 {
 			settings.responseHeaderTimeout = time.Duration(s.cfg.Gateway.OpenAIResponseHeaderTimeout) * time.Second
@@ -1065,6 +1107,9 @@ func (s *httpUpstreamService) resolveProtocolMode(profile service.HTTPUpstreamPr
 	}
 	if profile == service.HTTPUpstreamProfileGrok {
 		return upstreamProtocolModeGrok
+	}
+	if profile == service.HTTPUpstreamProfileOpenAIHTTP1 {
+		return upstreamProtocolModeOpenAIH1Fallback
 	}
 	if profile != service.HTTPUpstreamProfileOpenAI {
 		return upstreamProtocolModeDefault
@@ -1379,7 +1424,10 @@ func newUpstreamDialer() *net.Dialer {
 //   - ResponseHeaderTimeout: 等待响应头超时（不影响流式传输）
 func buildUpstreamTransport(settings poolSettings, proxyURL *url.URL, protocolMode string) (*http.Transport, error) {
 	transport := &http.Transport{
-		DialContext:           newUpstreamDialer().DialContext,
+		DialContext: newUpstreamDialer().DialContext,
+		// Preserve verified TLS sessions when a provider closes an idle socket.
+		// Each account/proxy transport retains its own bounded cache.
+		TLSClientConfig:       &tls.Config{ClientSessionCache: tls.NewLRUClientSessionCache(64)},
 		TLSHandshakeTimeout:   defaultUpstreamTLSHandshakeTimeout,
 		MaxIdleConns:          settings.maxIdleConns,
 		MaxIdleConnsPerHost:   settings.maxIdleConnsPerHost,
@@ -1413,6 +1461,8 @@ func buildUpstreamTransport(settings poolSettings, proxyURL *url.URL, protocolMo
 // Go 默认惰性配置 http2 且 ReadIdleTimeout=0（不发健康 PING），无法检测被代理/NAT
 // 静默掐断的死连接。此处主动设置 ReadIdleTimeout/PingTimeout，让死连接被提前 PING
 // 出并关闭，请求得以重建连接而非挂到 TCP 重传超时。返回底层 *http2.Transport 便于测试。
+//
+//nolint:staticcheck // Keep measured PING budgets on the patched x/net compatibility transport.
 func enableHTTP2KeepAlive(transport *http.Transport, protocolMode string) (*http2.Transport, error) {
 	h2, err := http2.ConfigureTransports(transport)
 	if err != nil {

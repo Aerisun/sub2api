@@ -66,6 +66,18 @@ export default {
 
   // API Keys
   keys: {
+    modelAccess: "Model access",
+    allModels: "All models",
+    specificModels: "Specific models",
+    modelAccessHint: "All models permits every model available to this group, including models added later. Specific models permits only your selection.",
+    searchModels: "Search models",
+    modelsSelected: "{count} models selected",
+    selectAllModels: "Select all",
+    clearModels: "Clear",
+    failedToLoadModels: "Failed to load models.",
+    modelUnavailable: "Unavailable in this group",
+    noModelsFound: "No models found",
+    selectAtLeastOneModel: "Select at least one model or switch to All models.",
     title: 'API Keys',
     description: 'Manage your API keys and access tokens',
     searchPlaceholder: 'Search name or key...',
@@ -163,6 +175,7 @@ export default {
       copied: 'Copied',
       note: 'These environment variables will be active in the current terminal session. For permanent configuration, add them to ~/.bashrc, ~/.zshrc, or the appropriate configuration file.',
       claudeSettingsHint: 'User-level persistent configuration. Do not commit this file containing your API key to a project repository.',
+      claudeDiscoverySettingsHint: 'Merge into your Claude user settings and replace the old modelPicker and availableModels. Remove any CLAUDE_CODE_MAX_CONTEXT_TOKENS or autoCompactWindow values from the previous site template. Restart to discover models for this key.',
       noGroupTitle: 'Please assign a group first',
       noGroupDescription: 'This API key has not been assigned to a group. Please click the group column in the key list to assign one before viewing the configuration.',
       openai: {
@@ -224,25 +237,25 @@ export default {
       deepseek: {
         description: 'Configure Claude Code, Codex, or OpenCode through the current DeepSeek group.',
         codexDescription: 'Configure Codex with API key authentication through the current DeepSeek group.',
-        codexConfigTomlHint: 'Save config.toml and restart Codex to load the remote catalog. In local file mode, also download the catalog to the configured path.',
-        codexNote: 'Export SUB2API_API_KEY before starting Codex. The downloaded catalog contains model metadata only, not your API key.',
+        codexConfigTomlHint: 'Model discovery is enabled. Remove any old model_catalog_json setting, save the file and restart Codex.',
+        codexNote: 'Export SUB2API_API_KEY before starting Codex. Codex discovers available models automatically.',
       },
       minimax: {
         description: 'Configure Claude Code, Codex, or OpenCode through the current MiniMax group.',
         codexDescription: 'Configure Codex with API key authentication through the current MiniMax group.',
-        codexConfigTomlHint: 'Save config.toml and restart Codex to load the remote catalog. In local file mode, also download the catalog to the configured path.',
-        codexNote: 'Export SUB2API_API_KEY before starting Codex. The downloaded catalog contains model metadata only, not your API key.',
+        codexConfigTomlHint: 'Model discovery is enabled. Remove any old model_catalog_json setting, save the file and restart Codex.',
+        codexNote: 'Export SUB2API_API_KEY before starting Codex. Codex discovers available models automatically.',
       },
       composite: {
         description: 'Configure supported clients through the current Composite routing group.',
         codexDescription: 'Configure Codex with API key authentication and the complete model catalog for this Composite group.',
-        codexConfigTomlHint: 'Save config.toml and restart Codex to load the remote catalog. In local file mode, also download the catalog to the configured path.',
+        codexConfigTomlHint: 'Model discovery is enabled. Remove any old model_catalog_json setting, save the file and restart Codex.',
         codexNote: 'Export SUB2API_API_KEY before starting Codex. Model requests are routed by the selected catalog slug.',
       },
       routedCodex: {
         description: 'Configure Codex with the complete model catalog for the current routed group.',
-        configTomlHint: 'Save config.toml and restart Codex to load the remote catalog. In local file mode, also download the catalog to the configured path.',
-        note: 'Export SUB2API_API_KEY before starting Codex. The downloaded catalog contains model metadata only, not your API key.',
+        configTomlHint: 'Model discovery is enabled. Remove any old model_catalog_json setting, save the file and restart Codex.',
+        note: 'Export SUB2API_API_KEY before starting Codex. Codex discovers available models automatically.',
       },
       codexModelCatalog: {
         mode: 'Catalog source',
@@ -250,7 +263,7 @@ export default {
         local: 'Local file (older clients)',
         oversized: 'The complete catalog exceeds the 1 MiB remote limit. Local file mode is selected; download it to the configured path.',
         title: 'Codex model catalog',
-        description: 'Codex loads and refreshes the remote catalog using your configured authentication. For local file mode, fetch the catalog below and save it at the configured path.',
+        description: 'Codex automatically discovers models available to this key. You can also export the catalog for older clients.',
         fetch: 'Fetch catalog',
         retry: 'Retry',
         download: 'Download catalog',
@@ -331,6 +344,8 @@ export default {
 
   // Usage
   usage: {
+    outputSpeed: "Output speed",
+    outputSpeedHint: "tokens/s: below 10 is red, 10 to below 20 orange, 20 to below 30 blue, and 30 or above green. Output tokens divided by duration minus the first-token wait for streams. Without first-token timing, or for non-streaming calls, uses total duration. Missing or invalid data displays —.",
     title: 'Usage Records',
     description: 'View and analyze your API usage history',
     costDetails: 'Cost Breakdown',
@@ -376,6 +391,7 @@ export default {
 	  upstreamResponseModel: 'Upstream response',
 	  upstreamModelMismatch: 'Response model mismatch',
 	  modelVariant: 'Possible version variant',
+	  modelRuntimeAlias: 'Upstream runtime name',
 	  modelMismatch: 'Different model',
     reasoningEffort: 'Reasoning Effort',
     requestedReasoningEffort: 'Requested reasoning effort',
@@ -443,6 +459,7 @@ export default {
     cacheWrite: 'Write',
     serviceTier: 'Service tier',
     serviceTierPriority: 'Fast',
+    groupRate: 'User/group multiplier',
     serviceTierUltrafast: 'Ultrafast',
     serviceTierFlex: 'Flex',
     serviceTierStandard: 'Standard',
@@ -548,7 +565,16 @@ export default {
     latencyEmpty: '-',
     availabilityPrefix: 'Availability',
     dialogLatency: 'Dialog Latency',
+    embeddingLatency: 'Embedding Latency',
+    rerankLatency: 'Rerank Latency',
     endpointPing: 'Endpoint PING',
+    cache: {
+      codex: 'Codex cache', claude: 'Claude cache', retrieval: 'Result cache',
+      claude_code: 'Claude Code CLI', claude_vscode: 'Claude Code · VS Code extension',
+      hit: 'Hit', miss: 'Miss', error: 'Probe failed', pending: 'Pending',
+      read: '{count} tokens read', cadence: 'Every 4 hours, a single conversation checks tool calls, returned results and cache reads separately from uptime and latency. Retrieval checks only test result caching.',
+      toolOK: 'Tool round trip verified', toolFailed: 'Tool call or result failed',
+    },
     history60pts: 'HISTORY ({n} PTS)',
     nextUpdateIn: 'NEXT UPDATE IN {n}s',
     past: 'PAST',
@@ -650,6 +676,24 @@ export default {
 
   // Model Plaza (public group/model pricing showcase)
   modelPlaza: {
+    cards: {
+      otherModels: 'Other models',
+      imageModels: 'Image models',
+      imageGeneration: 'Image generation tool',
+      imageRecognition: 'Image recognition tool',
+      webSearch: 'Web search tool',
+      legacyImagePermission: 'Image tool (existing legacy permission)',
+      modelCount: '{count} models',
+      pricingLabel: 'Site pricing',
+      tokenUnit: 'USD / 1M tokens',
+      brandFilter: 'Filter models by brand',
+      cacheRead: 'Cache read',
+      cacheWrite: 'Cache write',
+      cacheWrite1h: 'Cache write · 1 hour',
+      imageInput: 'Image input',
+      imageOutput: 'Image output',
+      morePricing: 'Tiers and additional pricing'
+    },
     title: 'Model Plaza',
     description: 'Browse available models and pricing by group',
     loading: 'Loading...',

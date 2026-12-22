@@ -59,6 +59,12 @@ func TestParseSSEUsageEffectiveTerminalRules(t *testing.T) {
 	require.Equal(t, OpenAIUsage{InputTokens: 2}, *usage)
 }
 
+func TestOpenAICacheReadTokensFromDeepSeekUsage(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, 96, openAICacheReadTokensFromUsage(gjson.Parse(`{"prompt_tokens_details":{},"prompt_cache_hit_tokens":96}`)))
+	require.Zero(t, openAICacheReadTokensFromUsage(gjson.Parse(`{"prompt_tokens_details":{"cached_tokens":0},"prompt_cache_hit_tokens":96}`)))
+}
+
 func BenchmarkParseSSEUsageNoUsageDelta(b *testing.B) {
 	svc := &OpenAIGatewayService{}
 	usage := &OpenAIUsage{}

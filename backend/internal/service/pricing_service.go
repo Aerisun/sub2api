@@ -38,9 +38,9 @@ var (
 	// cache_creation_input_token_cost_above_1hr_above_200k_tokens 等）。
 	// 组 1 为基础价字段名主干，组 2 为 1h 缓存时长段（可为空），组 3 为服务档后缀（可为空）。
 	cacheTierPricePattern = regexp.MustCompile(`^(cache_(?:creation|read)_input_token_cost)(_above_1hr)?_above_\d+k_tokens((?:_[a-z]+)?)$`)
-	// Official GPT Image 2.5 token rates (2026-09-08):
-	// https://developers.openai.com/api/docs/pricing#image-generation-models
-	openAIGPTImage25FallbackPricing = &LiteLLMModelPricing{
+	// GPT Image 2 and 2.5 use the same Standard token rates.
+	// https://developers.openai.com/api/docs/guides/image-generation#calculating-costs
+	openAIGPTImage2TokenPricing = &LiteLLMModelPricing{
 		InputCostPerToken:       5e-06,
 		CacheReadInputTokenCost: 1.25e-06,
 		InputCostPerImageToken:  8e-06, CacheReadInputImageTokenCost: 2e-06,
@@ -83,6 +83,24 @@ var (
 		CacheCreationInputTokenCostPriority: 5e-6,
 		CacheReadInputTokenCost:             0.1e-6,
 		CacheReadInputTokenCostPriority:     0.2e-6,
+		LongContextInputTokenThreshold:      272_000,
+		LongContextInputCostMultiplier:      2,
+		LongContextOutputCostMultiplier:     1.5,
+		SupportsServiceTier:                 true,
+		LiteLLMProvider:                     "openai",
+		Mode:                                "chat",
+		SupportsPromptCaching:               true,
+	}
+	// https://developers.openai.com/api/docs/models/gpt-6.1-terra (2026-10-27).
+	openAIGPT61TerraFallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken:                   1e-6,
+		InputCostPerTokenPriority:           2e-6,
+		OutputCostPerToken:                  5e-6,
+		OutputCostPerTokenPriority:          10e-6,
+		CacheCreationInputTokenCost:         1.25e-6,
+		CacheCreationInputTokenCostPriority: 2.5e-6,
+		CacheReadInputTokenCost:             0.05e-6,
+		CacheReadInputTokenCostPriority:     0.1e-6,
 		LongContextInputTokenThreshold:      272_000,
 		LongContextInputCostMultiplier:      2,
 		LongContextOutputCostMultiplier:     1.5,
@@ -136,7 +154,7 @@ var (
 	claudeSonnet55FallbackPricing = &LiteLLMModelPricing{
 		InputCostPerToken: 2e-6, OutputCostPerToken: 10e-6,
 		CacheCreationInputTokenCost: 2.5e-6, CacheCreationInputTokenCostAbove1hr: 4e-6,
-		CacheReadInputTokenCost: 0.2e-6,
+		CacheReadInputTokenCost: 0.1e-6,
 		LiteLLMProvider:         "anthropic", Mode: "chat", SupportsPromptCaching: true,
 	}
 	claudeHaiku55FallbackPricing = &LiteLLMModelPricing{
@@ -307,18 +325,39 @@ func (s *PricingService) Initialize() error {
 		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to create data directory: %v", err)
 	}
 
-	// 首次加载价格数据
-	if err := s.checkAndUpdatePricing(); err != nil {
-		logger.LegacyPrintf("service.pricing", "[Pricing] Initial load failed, using fallback: %v", err)
-		if err := s.useFallbackPricing(); err != nil {
-			return fmt.Errorf("failed to load pricing data: %w", err)
+	// A validated local catalog includes all fallback/override layers and can
+	// serve immediately. Remote freshness checks must not delay HTTP readiness.
+	warm := s.loadPricingData(s.getPricingFilePath()) == nil
+	if !warm {
+		if err := s.checkAndUpdatePricing(); err != nil {
+			logger.LegacyPrintf("service.pricing", "[Pricing] Initial load failed, using fallback: %v", err)
+			if err := s.useFallbackPricing(); err != nil {
+				return fmt.Errorf("failed to load pricing data: %w", err)
+			}
 		}
 	}
 
 	// 启动定时更新
 	s.startUpdateScheduler()
+	if warm && strings.TrimSpace(s.cfg.Pricing.RemoteURL) != "" {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			select {
+			case <-s.stopCh:
+				return
+			default:
+			}
+			if err := s.syncWithRemote(); err != nil {
+				logger.LegacyPrintf("service.pricing", "[Pricing] Background startup sync failed: %v", err)
+			}
+		}()
+	}
 
-	logger.LegacyPrintf("service.pricing", "[Pricing] Service initialized with %d models", len(s.pricingData))
+	s.mu.RLock()
+	modelCount := len(s.pricingData)
+	s.mu.RUnlock()
+	logger.LegacyPrintf("service.pricing", "[Pricing] Service initialized with %d models", modelCount)
 	return nil
 }
 
@@ -660,6 +699,73 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 	var rawData map[string]json.RawMessage
 	if err := json.Unmarshal(body, &rawData); err != nil {
 		return nil, fmt.Errorf("parse raw JSON: %w", err)
+	}
+	if rawData == nil {
+		rawData = make(map[string]json.RawMessage)
+	}
+	// Keep the catalog in step with the official rates used by Realtime billing.
+	// Apply explicit local overrides below, as with any other catalog entry.
+	for model, tariff := range realtimeTariffs {
+		entry, err := json.Marshal(LiteLLMModelPricing{
+			InputCostPerToken:            tariff.textIn / 1e6,
+			OutputCostPerToken:           tariff.textOut / 1e6,
+			CacheReadInputTokenCost:      tariff.textCached / 1e6,
+			InputCostPerImageToken:       tariff.imageIn / 1e6,
+			CacheReadInputImageTokenCost: tariff.imageCached / 1e6,
+			LiteLLMProvider:              "openai",
+			Mode:                         "chat",
+			SupportsPromptCaching:        true,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("encode Realtime pricing for %s: %w", model, err)
+		}
+		rawData[model] = entry
+	}
+	imagePricing, err := json.Marshal(openAIGPTImage2TokenPricing)
+	if err != nil {
+		return nil, fmt.Errorf("encode GPT Image pricing: %w", err)
+	}
+	for _, model := range []string{
+		"gpt-image-2", "gpt-image-2-2026-04-21",
+		"gpt-image-2.5-flare", "gpt-image-2.5-flare-2026-09-08",
+		"gpt-image-2.5-sunburst", "gpt-image-2.5-sunburst-2026-09-08",
+	} {
+		rawData[model] = imagePricing
+	}
+	// Anthropic standard rates, including the Haiku 5.5 whole-request threshold.
+	// https://platform.claude.com/docs/en/about-claude/pricing
+	for model, rate := range map[string]LiteLLMModelPricing{
+		"claude-haiku-5-5": {
+			InputCostPerToken: 0.10e-6, OutputCostPerToken: 0.50e-6,
+			CacheCreationInputTokenCost: 0.125e-6, CacheCreationInputTokenCostAbove1hr: 0.20e-6,
+			CacheReadInputTokenCost: 0.01e-6, LongContextInputTokenThreshold: 100_000,
+			LongContextInputCostMultiplier: 5, LongContextOutputCostMultiplier: 5,
+		},
+		"claude-sonnet-4-6": {
+			InputCostPerToken: 3e-6, OutputCostPerToken: 15e-6,
+			CacheCreationInputTokenCost: 3.75e-6, CacheCreationInputTokenCostAbove1hr: 6e-6,
+			CacheReadInputTokenCost: 0.30e-6,
+		},
+		"claude-sonnet-5-5": *claudeSonnet55FallbackPricing,
+		"claude-opus-5-5": {
+			InputCostPerToken: 4e-6, OutputCostPerToken: 20e-6,
+			CacheCreationInputTokenCost: 5e-6, CacheCreationInputTokenCostAbove1hr: 8e-6,
+			CacheReadInputTokenCost: 0.20e-6,
+		},
+		"claude-fable-5-2": {
+			InputCostPerToken: 8e-6, OutputCostPerToken: 40e-6,
+			CacheCreationInputTokenCost: 10e-6, CacheCreationInputTokenCostAbove1hr: 16e-6,
+			CacheReadInputTokenCost: 0.20e-6,
+		},
+	} {
+		rate.LiteLLMProvider = "anthropic"
+		rate.Mode = "chat"
+		rate.SupportsPromptCaching = true
+		entry, err := json.Marshal(rate)
+		if err != nil {
+			return nil, fmt.Errorf("encode Claude pricing for %s: %w", model, err)
+		}
+		rawData[model] = entry
 	}
 	rawData = s.applyPricingOverrides(rawData)
 
@@ -1574,6 +1680,9 @@ func (s *PricingService) matchByModelFamily(model string) *LiteLLMModelPricing {
 // 5. gpt-5.4* -> 业务静态兜底价
 // 6. 最终回退到 DefaultTestModel (gpt-5.1-codex)
 func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
+	if isOpenAIGPT62Model(model) || isOpenAIGPT63AstraModel(model) {
+		return s.pricingData[canonicalizeOpenAIModelAliasSpelling(model)]
+	}
 	if strings.HasPrefix(model, "gpt-5.3-codex-spark") {
 		if pricing, ok := s.pricingData["gpt-5.1-codex"]; ok {
 			logger.LegacyPrintf("service.pricing", "[Pricing][SparkBilling] %s -> %s billing", model, "gpt-5.1-codex")
@@ -1589,6 +1698,13 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 		}
 		return openAIGPT61SolFallbackPricing
 	}
+	if isOpenAIGPT61TerraModel(model) {
+		if pricing, ok := s.pricingData[normalizeKnownOpenAICodexModel(model)]; ok {
+			return pricing
+		}
+		return openAIGPT61TerraFallbackPricing
+	}
+
 	if openai.IsGPT6SolOrLunaModelSpelling(model) {
 		if pricing, ok := s.pricingData[normalizeKnownOpenAICodexModel(model)]; ok {
 			return pricing
@@ -1669,7 +1785,7 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 	// using the older image model's rates when its entry is absent.
 	for _, imageModel := range []string{"gpt-image-2.5-flare", "gpt-image-2.5-sunburst"} {
 		if model == imageModel || model == imageModel+"-2026-09-08" {
-			return openAIGPTImage25FallbackPricing
+			return openAIGPTImage2TokenPricing
 		}
 	}
 	if isOpenAIImageGenerationModel(model) {

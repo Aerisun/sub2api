@@ -11,6 +11,40 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGPT61TerraBillingUsesDedicatedRatesAndLongContext(t *testing.T) {
+	for _, pricingService := range []*PricingService{nil, {pricingData: map[string]*LiteLLMModelPricing{
+		"gpt-6":         {InputCostPerToken: 99, OutputCostPerToken: 99},
+		"gpt-5.6-terra": {InputCostPerToken: 88, OutputCostPerToken: 88},
+	}}} {
+		svc := NewBillingService(&config.Config{}, pricingService)
+		for _, model := range []string{"gpt-6.1-terra", "openai/gpt-6.1-terra", "gpt-6.1-terra-2026-10-26"} {
+			pricing, err := svc.GetModelPricing(model)
+			require.NoError(t, err)
+			require.InDelta(t, 1e-6, pricing.InputPricePerToken, 1e-12)
+			require.InDelta(t, 5e-6, pricing.OutputPricePerToken, 1e-12)
+			require.InDelta(t, 0.05e-6, pricing.CacheReadPricePerToken, 1e-12)
+			require.InDelta(t, 1.25e-6, pricing.CacheCreationPricePerToken, 1e-12)
+		}
+		for _, tier := range []struct {
+			name  string
+			scale float64
+		}{{"", 1}, {"priority", 2}, {"flex", 0.5}} {
+			for _, input := range []int{272_000, 272_001} {
+				cost, err := svc.CalculateCostWithServiceTier("gpt-6.1-terra", UsageTokens{InputTokens: input, OutputTokens: 10}, 1, tier.name)
+				require.NoError(t, err)
+				inputScale, outputScale := tier.scale, tier.scale
+				if input > 272_000 {
+					inputScale *= 2
+					outputScale *= 1.5
+				}
+				require.Equal(t, input > 272_000, cost.LongContextBillingApplied)
+				require.InDelta(t, float64(input)*1e-6*inputScale, cost.InputCost, 1e-12)
+				require.InDelta(t, 10*5e-6*outputScale, cost.OutputCost, 1e-12)
+			}
+		}
+	}
+}
+
 func TestPricingSchedulerBlankRemoteURLDoesNotStart(t *testing.T) {
 	svc := NewPricingService(&config.Config{Pricing: config.PricingConfig{RemoteURL: "  \t  "}}, nil)
 	defer svc.Stop()
@@ -925,6 +959,70 @@ func TestGetModelPricing_ImageModelDoesNotFallbackToTextModel(t *testing.T) {
 
 	got := svc.GetModelPricing("gpt-image-3")
 	require.Same(t, imagePricing, got)
+}
+
+func TestPricingCatalogUsesOpenAIModalModelRates(t *testing.T) {
+	prices := &PricingService{}
+	data, _, err := prices.buildPricingData([]byte(`{
+		"gpt-realtime-2":{"input_cost_per_token":0.000004,"output_cost_per_token":0.000016},
+		"gpt-image-2":{"input_cost_per_token":0.000005,"output_cost_per_token":0.000010}
+	}`))
+	require.NoError(t, err)
+	prices.pricingData = data
+	billing := NewBillingService(&config.Config{}, prices)
+
+	for _, tc := range []struct {
+		model                 string
+		input, output, cached float64
+	}{
+		{"gpt-realtime-2.1", 4e-6, 24e-6, .4e-6},
+		{"gpt-realtime-2.1-mini", .6e-6, 2.4e-6, .06e-6},
+		{"gpt-realtime-2", 4e-6, 24e-6, .4e-6},
+		{"gpt-realtime-1.5", 4e-6, 16e-6, .4e-6},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			pricing, err := billing.GetModelPricing(tc.model)
+			require.NoError(t, err)
+			require.InDelta(t, tc.input, pricing.InputPricePerToken, 1e-12)
+			require.InDelta(t, tc.output, pricing.OutputPricePerToken, 1e-12)
+			require.InDelta(t, tc.cached, pricing.CacheReadPricePerToken, 1e-12)
+		})
+	}
+	for _, model := range []string{"gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst"} {
+		t.Run(model, func(t *testing.T) {
+			pricing, err := billing.GetModelPricing(model)
+			require.NoError(t, err)
+			require.Equal(t, 5e-6, pricing.InputPricePerToken)
+			require.Equal(t, 1.25e-6, pricing.CacheReadPricePerToken)
+			require.Equal(t, 8e-6, pricing.ImageInputPricePerToken)
+			require.Equal(t, 2e-6, pricing.ImageCacheReadPricePerToken)
+			require.Equal(t, 30e-6, pricing.ImageOutputPricePerToken)
+			require.Zero(t, pricing.OutputPricePerToken)
+		})
+	}
+}
+
+func TestPricingCatalogUsesOfficialClaudeHaikuCacheRates(t *testing.T) {
+	prices := &PricingService{}
+	data, _, err := prices.buildPricingData([]byte(`{
+		"claude-haiku-5-5":{"input_cost_per_token":0.000001,"output_cost_per_token":0.000005}
+	}`))
+	require.NoError(t, err)
+	prices.pricingData = data
+	billing := NewBillingService(&config.Config{}, prices)
+	rate, err := billing.GetModelPricing("claude-haiku-5-5")
+	require.NoError(t, err)
+	require.Equal(t, 0.10e-6, rate.InputPricePerToken)
+	require.Equal(t, 0.50e-6, rate.OutputPricePerToken)
+	require.Equal(t, 0.125e-6, rate.CacheCreation5mPrice)
+	require.Equal(t, 0.20e-6, rate.CacheCreation1hPrice)
+	require.Equal(t, 0.01e-6, rate.CacheReadPricePerToken)
+	require.True(t, rate.SupportsCacheBreakdown)
+	require.Equal(t, 100_000, rate.LongContextInputThreshold)
+	require.Equal(t, 5.0, rate.LongContextInputMultiplier)
+	require.Equal(t, 5.0, rate.LongContextOutputMultiplier)
+	require.False(t, billing.shouldApplySessionLongContextPricing(UsageTokens{CacheReadTokens: 100_000}, rate))
+	require.True(t, billing.shouldApplySessionLongContextPricing(UsageTokens{CacheReadTokens: 100_000, InputTokens: 1}, rate))
 }
 
 func TestParsePricingData_PreservesPriorityAndServiceTierFields(t *testing.T) {

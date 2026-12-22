@@ -11,14 +11,48 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 const (
 	chatgptCodexAlphaSearchURL   = "https://chatgpt.com/backend-api/codex/alpha/search"
 	openAIPlatformAlphaSearchURL = "https://api.openai.com/v1/alpha/search"
 )
+
+// Request source URLs for explicitly declared hosted search tools. Search mode,
+// tool choice and the rest of the request remain under the client's control.
+func withOpenAIWebSearchSources(body []byte) []byte {
+	tools := gjson.GetBytes(body, "tools")
+	if !tools.IsArray() {
+		return body
+	}
+	var hasSearch bool
+	tools.ForEach(func(_, tool gjson.Result) bool {
+		switch tool.Get("type").String() {
+		case "web_search", "web_search_preview", "web_search_preview_2025_03_11":
+			hasSearch = true
+		}
+		return !hasSearch
+	})
+	if !hasSearch || gjson.GetBytes(body, "tool_choice").String() == "none" {
+		return body
+	}
+	include := gjson.GetBytes(body, "include")
+	var updated []byte
+	var err error
+	if include.Type == gjson.Null {
+		updated, err = sjson.SetBytes(body, "include", []string{apicompat.ResponsesWebSearchSourcesInclude})
+	} else if include.IsArray() && !include.Get(`#(=="web_search_call.action.sources")`).Exists() {
+		updated, err = sjson.SetBytes(body, "include.-1", apicompat.ResponsesWebSearchSourcesInclude)
+	}
+	if updated == nil || err != nil {
+		return body
+	}
+	return updated
+}
 
 // ForwardAlphaSearch proxies Codex standalone web search without binding the
 // evolving alpha request or response schema.

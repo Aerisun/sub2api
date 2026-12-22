@@ -24,6 +24,7 @@ vi.mock('file-saver', () => ({
 }))
 
 import UseKeyModal from '../UseKeyModal.vue'
+import aerisunModels from '@/config/aerisunModels.json'
 
 function readBlobAsText(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -40,42 +41,151 @@ describe('UseKeyModal', () => {
     saveAsMock.mockClear()
   })
 
-  it('shows only Claude Code for Claude Code-only groups', async () => {
+  it('uses the same site entry in each composite client configuration', async () => {
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey: 'sk-site-test', baseUrl: 'https://aerisun.top/sub2api', platform: 'composite' },
+      global: { stubs: {
+        BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        Icon: { template: '<span />' }
+      } }
+    })
+    expect(wrapper.findAll('pre code').map(code => code.text()).join('\n'))
+      .toContain('ANTHROPIC_BASE_URL="https://aerisun.top/sub2api"')
+    for (const client of ['codexCli', 'opencode']) {
+      await wrapper.findAll('button').find(button => button.text().includes(`keys.useKeyModal.cliTabs.${client}`))!.trigger('click')
+      const content = wrapper.findAll('pre code').map(code => code.text()).join('\n')
+      expect(content).toContain('https://aerisun.top/sub2api')
+      expect(content).not.toContain('https://aerisun.top/sub2api/v1')
+      if (client === 'codexCli') {
+        expect(content).not.toMatch(/^model\s*=/m)
+        expect(content).toContain('model_catalog_url = "https://aerisun.top/sub2api/backend-api/codex/models"')
+      } else {
+        const config = JSON.parse(content)
+        expect(config.provider.composite.npm).toBe('@ai-sdk/openai-compatible')
+        expect(config.provider.composite.models).toEqual(aerisunModels)
+        expect(config.provider.composite.models['kimi-k3-free']).toBeUndefined()
+        for (const model of ['deepseek-v4.1-flash-1017', 'nemotron-3.5-lightning']) {
+          const entry = config.provider.composite.models[model]
+          expect(entry.reasoning).toBe(true)
+          expect(entry.options.reasoningEffort).toBe('low')
+          expect(entry.variants.xhigh.reasoningEffort).toBe('xhigh')
+          expect(entry.variants.max.reasoningEffort).toBe('max')
+          expect(config.provider.composite.models[`${model}-max`]).toBeUndefined()
+        }
+        for (const retired of ['deepseek-v4.1-flash', 'qwen3.8-max', 'glm-5.2', 'glm-5.3', 'gemini-3.8-flash', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-neon-cc-format', 'kimi-k3', 'Nemotron-3.5', 'nemotron-3-ultra', 'step-5-preview']) {
+          expect(config.provider.composite.models[retired]).toBeUndefined()
+        }
+        for (const model of ['deepseek-v4.1-flash-1017', 'qwen3.8-flash', 'glm-5.3-flash', 'claude-sonnet-4-6']) {
+          expect(config.provider.composite.models[model].modalities).toEqual({input: ['text', 'image'], output: ['text']})
+        }
+        for (const nonChat of ['nemotron-3.5-embed-8b', 'nemotron-3.5-rerank-8b', 'gpt-realtime-2.1', 'gpt-image-2']) {
+          expect(config.provider.composite.models[nonChat]).toBeUndefined()
+        }
+        expect(config.provider.composite.models['gpt-5.5']).toBeUndefined()
+      }
+    }
+  })
+
+  it('restricts shared examples to models permitted by the group and key', async () => {
     const wrapper = mount(UseKeyModal, {
       props: {
-        show: true,
-        apiKey: 'sk-anthropic-test',
-        baseUrl: 'https://example.com/v1',
-        platform: 'anthropic'
+        show: true, apiKey: 'sk-test', baseUrl: 'https://example.com', platform: 'composite',
+        modelAllowlist: {enabled: true, models: ['DeepSeek-V4.1-Flash-1017', 'gpt-*']},
+        allowedModels: ['deepseek-v4.1-flash-1017', 'claude-sonnet-4-6']
       },
-      global: {
-        stubs: {
-          BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
-          Icon: { template: '<span />' }
-        }
-      }
+      global: { stubs: {
+        BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        Icon: { template: '<span />' }
+      } }
     })
+    const settings = JSON.parse(wrapper.findAll('pre code').map(code => code.text()).find(text => text.includes('"$schema"'))!)
+    expect(settings.model).toBeUndefined()
+    expect(settings.env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+    expect(Object.keys(settings.modelSettings)).toEqual(['sub2api-anthropic-deepseek-v4.1-flash-1017'])
+    await wrapper.findAll('button').find(button => button.text().includes('keys.useKeyModal.cliTabs.opencode'))!.trigger('click')
+    const cfg = JSON.parse(wrapper.find('pre code').text())
+    expect(Object.keys(cfg.provider.composite.models)).toEqual(['deepseek-v4.1-flash-1017'])
+  })
 
-    const clientTabs = () => wrapper.find('nav[aria-label="Client"]').text()
-    expect(clientTabs()).toContain('keys.useKeyModal.cliTabs.codexCli')
-    expect(clientTabs()).toContain('keys.useKeyModal.cliTabs.opencode')
+  it('enables composite Claude discovery and keeps client compaction defaults in every shell', async () => {
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey: 'sk-site-test', baseUrl: 'https://aerisun.top/sub2api', platform: 'composite' },
+      global: { stubs: {
+        BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        Icon: { template: '<span />' }
+      } }
+    })
+    for (const shell of ['macOS / Linux', 'Windows CMD', 'PowerShell']) {
+      await wrapper.findAll('button').find(button => button.text().trim() === shell)!.trigger('click')
+      const blocks = wrapper.findAll('pre code').map(code => code.text())
+      expect(blocks[0]).toContain('claude --dangerously-skip-permissions')
+      expect(blocks[0]).toContain('IS_SANDBOX')
+      const settings = JSON.parse(blocks.find(content => content.includes('"$schema"'))!)
+      expect(settings.model).toBeUndefined()
+      expect(settings.env.ANTHROPIC_MODEL).toBe('')
+      expect(settings.env.ANTHROPIC_DEFAULT_MODEL).toBe('')
+      expect(settings.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBeUndefined()
+      expect(settings.env.CLAUDE_CODE_SUBAGENT_MODEL).toBe('inherit')
+      expect(settings.env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE).toBe('1')
+      expect(settings.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe('1')
+      expect(settings.env.CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS).toBe('8000')
+      expect(settings.env.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT).toBe('1')
+      expect(settings.env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+      expect(settings.env.ANTHROPIC_CUSTOM_HEADERS).toBe('X-Sub2API-Model-Catalog: claude-code')
+      expect(settings.env.ANTHROPIC_CUSTOM_MODEL_OPTION).toBe('')
+      expect(settings.env.ANTHROPIC_API_KEY).toBe('')
+      expect(settings.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('')
+      expect(settings.env.CLAUDE_CODE_EFFORT_LEVEL).toBe('')
+      expect(settings.autoCompactEnabled).toBeUndefined()
+      expect(settings.autoCompactWindow).toBeUndefined()
+      expect(settings.env).not.toHaveProperty('CLAUDE_CODE_AUTO_COMPACT_WINDOW')
+      for (const model of ['deepseek-v4.1-flash-1017', 'nemotron-3.5-lightning', 'nemotron-3.5-super-vl']) {
+        expect(settings.modelSettings['sub2api-anthropic-' + model]).toEqual({
+          effortLevel: 'low', maxEffortLevel: 'max'
+        })
+      }
+      expect(settings.env.NO_PROXY.split(',')).toContain('aerisun.top')
+      expect(settings.availableModels).toEqual(['sub2api-anthropic'])
+      expect(settings.modelPicker).toEqual({replaceBuiltInOptions: false, options: []})
+      for (const retired of ['glm-5.2', 'glm-5.3', 'kimi-k3', 'qwen3.8-max', 'gemini-4-neon']) {
+        expect(settings.modelSettings['sub2api-anthropic-' + retired]).toBeUndefined()
+      }
+      const extension = JSON.parse(blocks.find(content => content.includes('"claudeCode.environmentVariables"'))!)
+      expect(extension['claudeCode.selectedModel']).toBeUndefined()
+      const environment = Object.fromEntries(extension['claudeCode.environmentVariables'].map((variable: {name: string, value: string}) => [variable.name, variable.value]))
+      expect(environment.ANTHROPIC_AUTH_TOKEN).toBe(settings.env.ANTHROPIC_AUTH_TOKEN)
+      expect(environment.ANTHROPIC_BASE_URL).toBe(settings.env.ANTHROPIC_BASE_URL)
+      expect(environment.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe('1')
+      expect(environment.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT).toBe('1')
+      expect(environment).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+      expect(environment.ANTHROPIC_CUSTOM_HEADERS).toBe(settings.env.ANTHROPIC_CUSTOM_HEADERS)
+      const installer = blocks.find(content => content.includes('--install'))!
+      expect(installer).toContain('https://aerisun.top/sub2api/client-streaming/claude-stream-wrapper.cjs')
+      expect(installer).toContain('node ')
+      expect(installer).not.toContain('sk-site-test')
+      expect(wrapper.text()).toContain('启用 VS Code 流式显示')
+    }
+  })
 
-    const codexTab = wrapper.find('nav[aria-label="Client"]').findAll('button').find(
-      (button) => button.text().includes('keys.useKeyModal.cliTabs.codexCli')
-    )
-    await codexTab!.trigger('click')
-    await wrapper.setProps({ claudeCodeOnly: true })
-
-    expect(clientTabs()).toContain('keys.useKeyModal.cliTabs.claudeCode')
-    expect(clientTabs()).not.toContain('keys.useKeyModal.cliTabs.codexCli')
-    expect(clientTabs()).not.toContain('keys.useKeyModal.cliTabs.opencode')
-    expect(wrapper.find('pre code').text()).toContain('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC')
-
-    await wrapper.setProps({ platform: 'openai' })
-    expect(clientTabs()).toContain('keys.useKeyModal.cliTabs.claudeCode')
-    expect(clientTabs()).not.toContain('keys.useKeyModal.cliTabs.codexCli')
-    expect(clientTabs()).not.toContain('keys.useKeyModal.cliTabs.opencode')
-    expect(wrapper.find('pre code').text()).toContain('ANTHROPIC_BASE_URL')
+  it('leaves the context unset even for a key restricted to a single chat model', () => {
+    const wrapper = mount(UseKeyModal, {
+      props: {
+        show: true, apiKey: 'sk-test', baseUrl: 'https://aerisun.top/sub2api', platform: 'composite',
+        allowedModels: ['gpt-6.3-astra', 'qwen3.7-text-embedding']
+      },
+      global: { stubs: {
+        BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        Icon: { template: '<span />' }
+      } }
+    })
+    const blocks = wrapper.findAll('pre code').map(code => code.text())
+    const settings = JSON.parse(blocks.find(content => content.includes('"$schema"'))!)
+    expect(settings.env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+    expect(settings.modelSettings['sub2api-anthropic-gpt-6.3-astra']).not.toHaveProperty('autoCompactWindow')
+    const extension = JSON.parse(blocks.find(content => content.includes('"claudeCode.environmentVariables"'))!)
+    expect(extension['claudeCode.environmentVariables']).toContainEqual({
+      name: 'CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT', value: '1'
+    })
   })
 
   it('omits the attribution override from every standard Claude Code setup form', async () => {
@@ -415,8 +525,9 @@ describe('UseKeyModal', () => {
     expect(configToml).not.toContain('image_generation')
     expect(configToml).not.toContain('supports_websockets')
     expect(configToml).not.toContain('responses_websockets_v2')
-    const features = configToml?.split('[features]\n')[1]?.split('\n[')[0]
-    expect(features).toContain('goals = true')
+    expect(configToml).toContain('api_key_model_discovery = true')
+    expect(configToml).not.toContain('model_catalog_json')
+    expect(configToml).toContain('[features]\ngoals = true')
     expect(configToml).not.toContain('model_reasoning_effort = "xhigh"')
     expect(codeBlocks).toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
     expect(wrapper.text()).toContain('auth.json')
@@ -558,9 +669,9 @@ describe('UseKeyModal', () => {
     expect(configToml).not.toContain('env_key')
     expect(configToml).not.toContain('image_generation')
     expect(configToml).toContain('supports_websockets = true')
-    const features = configToml?.split('[features]\n')[1]?.split('\n[')[0]
-    expect(features).toContain('responses_websockets_v2 = true')
-    expect(features).toContain('goals = true')
+    expect(configToml).toContain('api_key_model_discovery = true')
+    expect(configToml).not.toContain('model_catalog_json')
+    expect(configToml).toContain('[features]\nresponses_websockets_v2 = true\ngoals = true')
     expect(codeBlocks).toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
     expect(wrapper.text()).toContain('auth.json')
   })
@@ -608,9 +719,9 @@ describe('UseKeyModal', () => {
     expect(configToml).not.toContain('env_key')
     expect(configToml).not.toContain('image_generation')
     expect(configToml).toContain('supports_websockets = true')
-    const features = configToml?.split('[features]\n')[1]?.split('\n[')[0]
-    expect(features).toContain('responses_websockets_v2 = true')
-    expect(features).toContain('goals = true')
+    expect(configToml).toContain('api_key_model_discovery = true')
+    expect(configToml).not.toContain('model_catalog_json')
+    expect(configToml).toContain('[features]\nresponses_websockets_v2 = true\ngoals = true')
     expect(codeBlocks).not.toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
     expect(wrapper.text()).not.toContain('auth.json')
   })
@@ -805,8 +916,8 @@ describe('UseKeyModal', () => {
     expect(fable.options.thinking).not.toHaveProperty('budgetTokens')
   })
 
-  // Scenario: API Key users can load a routed catalog remotely or download it for older clients.
-  it('offers remote and downloadable Codex catalogs for Composite API keys', async () => {
+  // Remote discovery is the default. Manual export remains available for older clients.
+  it('offers a downloadable Codex catalog for Composite API keys', async () => {
     const manifest = {
       models: [
         {
@@ -861,12 +972,11 @@ describe('UseKeyModal', () => {
     const unixConfig = wrapper.findAll('pre code')
       .map((code) => code.text())
       .find((content) => content.includes('[model_providers.sub2api]'))
-    expect(unixConfig).toContain('[model_providers.sub2api]\nname = "Sub2API Composite"\nbase_url = "https://example.com/v1"\nmodel_catalog_url = "https://example.com/v1/models"')
     expect(unixConfig).not.toContain('model_catalog_json')
-    expect(unixConfig).toContain('env_key = "SUB2API_API_KEY"')
-    expect(fetchMock).not.toHaveBeenCalled()
-
-    await wrapper.get('[data-testid="codex-model-catalog-mode"]').setValue('file')
+    expect(unixConfig).toContain('model_catalog_url = "https://example.com/backend-api/codex/models"')
+    expect(unixConfig).toContain('[features]\napi_key_model_discovery = true')
+    expect(unixConfig).toContain('experimental_bearer_token = "sk-composite-test"')
+    expect(unixConfig).not.toContain('env_key = ')
 
     await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
     await flushPromises()
@@ -883,11 +993,7 @@ describe('UseKeyModal', () => {
     const loadedUnixConfig = wrapper.findAll('pre code')
       .map((code) => code.text())
       .find((content) => content.includes('[model_providers.sub2api]'))
-    expect(loadedUnixConfig).toContain('model = "claude-opus-4-8"')
-    expect(loadedUnixConfig).toContain('review_model = "claude-opus-4-8"')
-    expect(loadedUnixConfig).not.toContain('model = "gpt-5.5"')
-    expect(loadedUnixConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
-    expect(loadedUnixConfig).not.toContain('model_catalog_url')
+    expect(loadedUnixConfig).toBe(unixConfig)
 
     const downloadButton = wrapper.findAll('button').find((button) =>
       button.text().includes('keys.useKeyModal.codexModelCatalog.download')
@@ -906,11 +1012,9 @@ describe('UseKeyModal', () => {
     const windowsConfig = wrapper.findAll('pre code')
       .map((code) => code.text())
       .find((content) => content.includes('[model_providers.sub2api]'))
-    // Codex does not expand %userprofile% in config.toml; it only expands ~/.
-    expect(windowsConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
-    expect(windowsConfig).not.toContain('%userprofile%')
-    expect(wrapper.get('[data-testid="codex-model-catalog"]').text())
-      .toContain('%userprofile%\\.codex\\codex-models.json')
+    expect(windowsConfig).not.toContain('model_catalog_json')
+    expect(windowsConfig).toContain('model_catalog_url = "https://example.com/backend-api/codex/models"')
+    expect(windowsConfig).toContain('[features]\napi_key_model_discovery = true')
   })
 
   it.each(['anthropic', 'gemini', 'antigravity', 'grok', 'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go'] as const)(
@@ -946,22 +1050,22 @@ describe('UseKeyModal', () => {
       const config = wrapper.findAll('pre code')
         .map((code) => code.text())
         .find((content) => content.includes('[model_providers.sub2api]'))
-      expect(config).toContain('model_catalog_url = "https://example.com/v1/models"')
       expect(config).not.toContain('model_catalog_json')
+      expect(config).toContain('model_catalog_url = "https://example.com/v1/models"')
+      expect(config).toContain('[features]\napi_key_model_discovery = true')
       expect(config).toContain('base_url = "https://example.com/v1"')
       expect(config).toContain('wire_api = "responses"')
     }
   )
 
-  // Scenario: the platform-preferred model remains selected when the downloaded catalog contains it.
-  it('keeps the preferred Composite default when it exists in the catalog', async () => {
+  it('leaves the Composite model choice to Codex when models are discovered', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
       text: async () => JSON.stringify({
         models: [
           { slug: 'claude-opus-4-8' },
-          { slug: 'gpt-5.5' }
+          { slug: 'claude-sonnet-4-6' }
         ]
       })
     }))
@@ -996,13 +1100,24 @@ describe('UseKeyModal', () => {
     const config = wrapper.findAll('pre code')
       .map((code) => code.text())
       .find((content) => content.includes('[model_providers.sub2api]'))
-    expect(config).toContain('model = "gpt-5.5"')
-    expect(config).toContain('review_model = "gpt-5.5"')
+    expect(config).not.toMatch(/^(model|review_model)\s*=/m)
   })
 
-  it('offers remote and optional file catalogs for OpenAI in both transport modes and on both platforms', async () => {
-    const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
+  it('derives OpenAI Codex reasoning effort from the selected catalog descriptor', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        models: [
+          {
+            slug: 'kimi-k3',
+            default_reasoning_level: 'none',
+            supported_reasoning_levels: [{ effort: 'none' }]
+          }
+        ]
+      })
+    }))
+
     const wrapper = mount(UseKeyModal, {
       props: {
         show: true,
@@ -1035,18 +1150,17 @@ describe('UseKeyModal', () => {
         expect(configToml).toContain('requires_openai_auth = true')
         expect(configToml).not.toContain('client_version')
         expect(wrapper.find('[data-testid="codex-model-catalog"]').exists()).toBe(true)
-
-        await wrapper.get('[data-testid="codex-model-catalog-mode"]').setValue('file')
-        const fileConfig = wrapper.findAll('pre code')
-          .map((code) => code.text())
-          .find((content) => content.includes('model_provider = "OpenAI"'))!
-        expect(fileConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
-        expect(fileConfig).not.toContain('model_catalog_url')
-        expect(fileConfig.indexOf('model_catalog_json')).toBeLessThan(fileConfig.indexOf('[model_providers.OpenAI]'))
-        await wrapper.get('[data-testid="codex-model-catalog-mode"]').setValue('remote')
       }
     }
-    expect(fetchMock).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
+    await flushPromises()
+
+
+    const configToml = wrapper.findAll('pre code')
+      .map((code) => code.text())
+      .find((content) => content.includes('model_provider = "OpenAI"'))
+    expect(configToml).toContain('model = "kimi-k3"')
+    expect(configToml).not.toContain('model_reasoning_effort')
   })
 
   it.each([1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 1])(

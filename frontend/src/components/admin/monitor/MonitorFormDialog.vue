@@ -155,7 +155,7 @@
 
       <div>
         <label class="input-label">{{ t('admin.channelMonitor.form.intervalSeconds') }} <span class="text-red-500">*</span></label>
-        <input v-model.number="form.interval_seconds" type="number" min="15" max="3600" required class="input" />
+        <input v-model.number="form.interval_seconds" type="number" min="15" max="14400" required class="input" />
         <p class="mt-1 text-xs text-gray-400">{{ t('admin.channelMonitor.form.intervalSecondsHint') }}</p>
       </div>
 
@@ -364,7 +364,7 @@ const usesQuotaMode = computed(() => form.check_mode !== CHECK_MODE_PROBE)
 const usesProbePart = computed(() => form.check_mode !== CHECK_MODE_QUOTA)
 
 // jitter 上限与后端校验一致：interval - jitter 不得低于最小检测间隔 15 秒。
-const maxJitterSeconds = computed<number>(() => Math.max(0, (form.interval_seconds || 0) - 15))
+const maxJitterSeconds = computed<number>(() => Math.min(3600, Math.max(0, (form.interval_seconds || 0) - 15)))
 
 let suppressFormWatchers = false
 
@@ -434,10 +434,20 @@ const apiModeOptions = computed<{ value: APIMode; label: string; hint: string }[
     label: t('admin.channelMonitor.form.apiModeResponses'),
     hint: t('admin.channelMonitor.form.apiModeResponsesHint'),
   },
+  {
+    value: 'embeddings',
+    label: t('admin.channelMonitor.form.apiModeEmbeddings'),
+    hint: t('admin.channelMonitor.form.apiModeEmbeddingsHint'),
+  },
+  {
+    value: 'rerank',
+    label: t('admin.channelMonitor.form.apiModeRerank'),
+    hint: t('admin.channelMonitor.form.apiModeRerankHint'),
+  },
 ])
 
 function normalizeAPIMode(mode: APIMode | undefined | null): APIMode {
-  return mode === API_MODE_RESPONSES ? API_MODE_RESPONSES : API_MODE_CHAT_COMPLETIONS
+  return mode ?? API_MODE_CHAT_COMPLETIONS
 }
 
 function apiModeButtonClass(mode: APIMode): string {
@@ -450,10 +460,8 @@ function apiModeButtonClass(mode: APIMode): string {
 
 function templateOptionLabel(tpl: ChannelMonitorTemplate): string {
   if (tpl.provider !== PROVIDER_OPENAI) return tpl.name
-  const labelKey = normalizeAPIMode(tpl.api_mode) === API_MODE_RESPONSES
-    ? 'admin.channelMonitor.form.apiModeResponses'
-    : 'admin.channelMonitor.form.apiModeChatCompletions'
-  return `${tpl.name} · ${t(labelKey)}`
+  const option = apiModeOptions.value.find(mode => mode.value === normalizeAPIMode(tpl.api_mode))
+  return option ? `${tpl.name} · ${option.label}` : tpl.name
 }
 
 function clearRequestSnapshot() {

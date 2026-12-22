@@ -52,9 +52,11 @@ func (h *ChannelMonitorUserHandler) quotaVisible(c *gin.Context) bool {
 // --- Response ---
 
 type channelMonitorUserListItem struct {
+	CacheChecks          map[string]service.MonitorCacheCheck `json:"cache_checks,omitempty"`
 	ID                   int64                                `json:"id"`
 	Name                 string                               `json:"name"`
 	Provider             string                               `json:"provider"`
+	APIMode              string                               `json:"api_mode"`
 	GroupName            string                               `json:"group_name"`
 	PrimaryModel         string                               `json:"primary_model"`
 	PrimaryStatus        string                               `json:"primary_status"`
@@ -117,11 +119,13 @@ func userMonitorViewToItem(v *service.UserMonitorView, includeQuota bool) channe
 		ID:                   v.ID,
 		Name:                 v.Name,
 		Provider:             v.Provider,
+		APIMode:              v.APIMode,
 		GroupName:            v.GroupName,
 		PrimaryModel:         v.PrimaryModel,
 		PrimaryStatus:        v.PrimaryStatus,
 		PrimaryLatencyMs:     v.PrimaryLatencyMs,
 		PrimaryPingLatencyMs: v.PrimaryPingLatencyMs,
+		CacheChecks:          v.CacheChecks,
 		Availability7d:       v.Availability7d,
 		ExtraModels:          extras,
 		Timeline:             timeline,

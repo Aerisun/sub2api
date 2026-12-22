@@ -2,12 +2,14 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
@@ -71,7 +73,8 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 	body []byte,
 	defaultMappedModel string,
 	startTime time.Time,
-) (*OpenAIForwardResult, error) {
+) (result *OpenAIForwardResult, err error) {
+	defer func() { attachAuxiliaryVisionUsage(c, result) }()
 
 	// 1. Parse minimal fields needed for routing/billing
 	originalModel := gjson.GetBytes(body, "model").String()
@@ -112,6 +115,11 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 	}
 	if normalizedBody, normalized := NormalizeGLMOpenAIReasoningEffort(upstreamBody, upstreamModel); normalized {
 		upstreamBody = normalizedBody
+	}
+	upstreamBody, err = prepareDomesticChatControls(upstreamBody, body, upstreamModel, "chat", account)
+	if err != nil {
+		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
 	}
 
 	// 4. Apply OpenAI fast policy on the CC body
@@ -264,8 +272,10 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 		s.updateGrokUsageFromResponse(withGrokTeamRateLimitModel(ctx, upstreamModel), account, resp.Header, resp.StatusCode)
 	}
 
+	upstreamModel = resolvePoolUpstreamModel(account, resp.Header, upstreamModel)
+	SetOpsUpstreamModel(c, upstreamModel)
+
 	// 8. Forward response
-	var result *OpenAIForwardResult
 	var forwardErr error
 	if clientStream {
 		result, forwardErr = s.streamRawChatCompletions(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime, len(body))
@@ -324,6 +334,10 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	pendingLines := make([]string, 0, 8)
 	refusalDetector := newOpenAIChatSilentRefusalDetector(requestBodyLen)
 	var terminal openAIRawStreamTerminalState
+	var frameDataLines int
+	var frameDone bool
+	recognition := c.GetInt("standard_tool.image_recognition_count") > 0
+	var recognitionFinished, recognitionUsage, recognitionFailed bool
 
 	writeLine := func(line string) {
 		if clientDisconnected {
@@ -362,8 +376,20 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		refusalDetector.ObserveSSELine(line)
 		if payload, ok := extractOpenAISSEDataLine(line); ok {
 			trimmedPayload := strings.TrimSpace(payload)
+			frameDataLines++
+			frameDone = frameDataLines == 1 && trimmedPayload == "[DONE]"
 			terminal.ObserveDataLine(trimmedPayload)
+			if recognition {
+				recognitionFinished, recognitionUsage, recognitionFailed = observeRecognitionCompletion(
+					trimmedPayload, recognitionFinished, recognitionUsage, recognitionFailed)
+			}
 			if trimmedPayload != "[DONE]" {
+				if body, ok := resp.Body.(*chatImageStreamBody); ok && body.firstOutputTimer != nil {
+					var chunk apicompat.ChatCompletionsChunk
+					if json.Unmarshal([]byte(payload), &chunk) == nil && chatChunkStartsResponsesOutput(&chunk) {
+						body.markOutput()
+					}
+				}
 				observer.ObserveOpenAI([]byte(payload), strings.TrimSpace(gjson.Get(payload, "type").String()))
 				usageOnlyChunk := isOpenAIChatUsageOnlyStreamChunk(payload)
 				if u := extractCCStreamUsage(payload); u != nil {
@@ -384,6 +410,10 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 			if !clientDisconnected && clientOutputStarted {
 				c.Writer.Flush()
 			}
+			if frameDone {
+				break
+			}
+			frameDataLines = 0
 			continue
 		}
 		if !clientDisconnected && clientOutputStarted {
@@ -423,6 +453,16 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	clientAborted := clientDisconnected ||
 		errors.Is(scanErr, context.Canceled) ||
 		errors.Is(scanErr, context.DeadlineExceeded)
+	// A tool recognition is charged per completed image. A provider error,
+	// partial usage, [DONE] alone, or a downstream disconnect cannot turn an
+	// unfinished image into a successful billed recognition.
+	if recognition && (recognitionFailed || !recognitionFinished || !recognitionUsage) {
+		cause := scanErr
+		if cause == nil {
+			cause = ErrOpenAIUpstreamStreamTruncated
+		}
+		return resultWithUsage(), newOpenAIUpstreamStreamReadError(cause)
+	}
 
 	// 上游在任何终止信号之前结束：连接被 reset（scanErr != nil）或干净 EOF。
 	// 两者都不能再记成功——此前统一返回 nil error，把上游截断伪装成

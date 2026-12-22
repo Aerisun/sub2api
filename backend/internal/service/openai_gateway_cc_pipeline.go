@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 	"go.uber.org/zap"
 )
 
@@ -178,6 +181,96 @@ func (s *OpenAIGatewayService) resolveCCFallbackTarget(account *Account) (apiKey
 	return apiKey, targetURL, nil
 }
 
+const chatCompletionsUseRequiredForNamedToolChoice = "chat_completions_use_required_for_named_tool_choice"
+
+// Agent clients can enumerate the same functions in a different order each
+// turn. On SiliconFlow these definitions are part of the DeepSeek prefix.
+// Reorder only unambiguous declarations. Keep message/tool-call order and the
+// original JSON of every schema (including property order and numeric bounds).
+func stableSiliconFlowToolPrefix(targetURL string, body []byte) []byte {
+	if !strings.HasPrefix(targetURL, "https://api.siliconflow.cn/") ||
+		!strings.EqualFold(gjson.GetBytes(body, "model").String(), "deepseek-ai/DeepSeek-V4.1-Flash") {
+		return body
+	}
+	tools := gjson.GetBytes(body, "tools")
+	if !tools.IsArray() {
+		return body
+	}
+	items := tools.Array()
+	if len(items) < 2 {
+		return body
+	}
+	byName := make(map[string]string, len(items))
+	names := make([]string, 0, len(items))
+	for _, tool := range items {
+		name := tool.Get("function.name")
+		if tool.Get("type").String() != "function" || name.Type != gjson.String || name.Str == "" ||
+			tool.Get("cache_control").Exists() || tool.Get("function.cache_control").Exists() {
+			return body
+		}
+		if _, duplicate := byName[name.Str]; duplicate {
+			return body
+		}
+		byName[name.Str] = tool.Raw
+		names = append(names, name.Str)
+	}
+	if slices.IsSorted(names) {
+		return body
+	}
+	slices.Sort(names)
+	var result bytes.Buffer
+	result.Grow(len(tools.Raw))
+	result.WriteByte('[')
+	for i, name := range names {
+		if i > 0 {
+			result.WriteByte(',')
+		}
+		result.WriteString(byName[name])
+	}
+	result.WriteByte(']')
+	if updated, err := sjson.SetRawBytes(body, "tools", result.Bytes()); err == nil {
+		return updated
+	}
+	return body
+}
+
+// Some Chat Completions relays accept required but reject a named choice.
+// Requiring the only offered tool preserves the caller's selected function.
+func adaptNamedChatCompletionsToolChoice(account *Account, body []byte) []byte {
+	if account == nil || account.Extra[chatCompletionsUseRequiredForNamedToolChoice] != true {
+		return body
+	}
+	choice := gjson.GetBytes(body, "tool_choice")
+	name := choice.Get("function.name").String()
+	if choice.Get("type").String() != "function" || name == "" {
+		return body
+	}
+	tools := gjson.GetBytes(body, "tools")
+	var selected gjson.Result
+	for _, tool := range tools.Array() {
+		if tool.Get("type").String() == "function" && tool.Get("function.name").String() == name {
+			selected = tool
+			break
+		}
+	}
+	if !selected.Exists() {
+		return body
+	}
+
+	adapted, err := sjson.SetBytes(body, "tool_choice", "required")
+	if err != nil {
+		return body
+	}
+	if tools.Get("#").Int() == 1 {
+		return adapted
+	}
+	adapted, err = sjson.SetRawBytes(adapted, "tools", []byte("["+selected.Raw+"]"))
+	if err != nil {
+		return body
+	}
+	return adapted
+}
+
 // sendCCUpstreamRequest 构建并发送 CC 上游请求：分离的上游 context、OpenAI HTTP
 // profile、标准头（含流式 Accept 切换）、客户端 header 白名单透传、自定义 UA 与
 // 账号级 header 覆写，最后经代理发出。传输层失败（DNS/TCP/TLS，无 HTTP 响应）
@@ -195,15 +288,62 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	userAgent string,
 	grokCacheIdentity string,
 ) (*http.Response, error) {
+	hasImages := openAIJSONValueMayContainImageInput(gjson.GetBytes(body, "messages"))
+	stopVisionKeepalive := func() {}
+	if stream && hasImages {
+		stopVisionKeepalive = startChatImageKeepalive(c)
+	}
+	keepaliveOwnedByBody := false
+	defer func() {
+		if !keepaliveOwnedByBody {
+			stopVisionKeepalive()
+		}
+	}()
+	var bridgeErr error
+	body, bridgeErr = s.bridgeAuxiliaryImageInputs(ctx, c, account, body)
+	if bridgeErr != nil {
+		if c != nil {
+			status, errType := http.StatusBadGateway, "upstream_error"
+			if errors.Is(bridgeErr, errAuxiliaryInvalidImageInput) {
+				status, errType = http.StatusBadRequest, "invalid_request_error"
+			} else if strings.Contains(c.Request.URL.Path, "/messages") {
+				errType = "api_error"
+			}
+			if writeChatImageStreamError(c, status, errType, bridgeErr.Error(), "", "") || c.Writer.Written() {
+				return nil, bridgeErr
+			}
+			if strings.Contains(c.Request.URL.Path, "/messages") {
+				writeAnthropicError(c, status, errType, bridgeErr.Error())
+				MarkResponseCommitted(c)
+			} else {
+				writeChatCompletionsError(c, status, errType, bridgeErr.Error())
+			}
+		}
+		return nil, bridgeErr
+	}
 	// DeepSeek thinking mode 要求历史 assistant 回传 reasoning_content。
 	// Responses→CC 回退在加密-only / 缺 reasoning item 且缓存未命中时会漏掉该
 	// 字段，上游 400 "The `reasoning_content` in the thinking mode must be
 	// passed back to the API"。在共用出站点补空格占位，真实明文不覆盖。
 	body = ensureDeepSeekChatReasoningPlaceholders(account, body)
+	body = adaptNamedChatCompletionsToolChoice(account, body)
+	body = stableSiliconFlowToolPrefix(targetURL, body)
 	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
+	var headerGuard *openAIFirstOutputHeaderGuard
+	const imageOutputTimeout = 45 * time.Second
+	if hasImages {
+		// Bound first output and subsequent silent reads for both native vision
+		// and text models receiving a description. Upstream pings do not count.
+		upstreamCtx, headerGuard = newOpenAIFirstOutputHeaderGuard(ctx, releaseUpstreamCtx, time.Now().Add(imageOutputTimeout))
+	}
 	upstreamReq, err := http.NewRequestWithContext(upstreamCtx, http.MethodPost, targetURL, bytes.NewReader(body))
-	releaseUpstreamCtx()
+	if headerGuard == nil {
+		releaseUpstreamCtx()
+	}
 	if err != nil {
+		if headerGuard != nil {
+			headerGuard.close()
+		}
 		return nil, fmt.Errorf("build upstream request: %w", err)
 	}
 	// 记录本次实际选择的协议端点，供错误日志和用量日志在没有
@@ -252,8 +392,33 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 		proxyURL = account.Proxy.URL()
 	}
 	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+	if err != nil && headerGuard != nil && headerGuard.stopHeaderWait() {
+		headerGuard.close()
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return nil, &UpstreamFailoverError{StatusCode: http.StatusGatewayTimeout,
+			SafeToFailoverAfterWrite: true,
+			ResponseBody:             []byte(`{"error":{"type":"upstream_timeout","message":"Upstream model did not start responding to the image request within 45 seconds"}}`)}
+	}
 	if err != nil {
+		if headerGuard != nil {
+			headerGuard.close()
+		}
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
+	}
+	if headerGuard != nil {
+		keepaliveOwnedByBody = true
+		resp.Body = &chatImageStreamBody{
+			openAIRequestContextReadCloser: &openAIRequestContextReadCloser{
+				ReadCloser: &auxiliaryVisionIdleReadCloser{ReadCloser: resp.Body, cancel: headerGuard.cancel, idle: imageOutputTimeout},
+				cleanup: func() {
+					headerGuard.close()
+					stopVisionKeepalive()
+				},
+			},
+			firstOutputTimer: headerGuard.timer,
+		}
 	}
 	return resp, nil
 }
@@ -302,6 +467,10 @@ func (s *OpenAIGatewayService) scanCCStream(
 			st.SawDone = true
 			break
 		}
+		if gjson.Get(payload, "error").IsObject() {
+			st.Err = errors.New("upstream chat stream returned an error")
+			return st
+		}
 		// 观察上游 CC chunk 回显的 model / service_tier（计费以回显为准）。
 		// CC chunk 无 type 字段，按 untyped payload 观察（上游约束：只有终止
 		// 事件与无类型 body 报告实际处理档位）。
@@ -324,6 +493,9 @@ func (s *OpenAIGatewayService) scanCCStream(
 		if st.FirstTokenMs == nil && !isOpenAIChatUsageOnlyStreamChunk(payload) && chatChunkStartsResponsesOutput(&chunk) {
 			ms := int(time.Since(startTime).Milliseconds())
 			st.FirstTokenMs = &ms
+			if body, ok := resp.Body.(*chatImageStreamBody); ok {
+				body.markOutput()
+			}
 		}
 		emit(&chunk)
 	}
@@ -336,6 +508,8 @@ func (s *OpenAIGatewayService) scanCCStream(
 			)
 		}
 		st.Err = err
+	} else if _, ok := resp.Body.(*chatImageStreamBody); ok && !st.SawDone && st.FirstTokenMs == nil {
+		st.Err = io.ErrUnexpectedEOF
 	}
 	return st
 }

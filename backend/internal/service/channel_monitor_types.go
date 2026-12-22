@@ -28,6 +28,8 @@ const (
 const (
 	MonitorAPIModeChatCompletions = "chat_completions"
 	MonitorAPIModeResponses       = "responses"
+	MonitorAPIModeEmbeddings      = "embeddings"
+	MonitorAPIModeRerank          = "rerank"
 )
 
 // ChannelMonitor 渠道监控配置（service 层模型，不直接暴露 ent 类型）。
@@ -146,9 +148,11 @@ type CheckResult struct {
 
 // UserMonitorView 用户只读视图：监控概览（含主模型最近状态 + 7d 可用率 + 附加模型最近状态）。
 type UserMonitorView struct {
+	CacheChecks          map[string]MonitorCacheCheck
 	ID                   int64
 	Name                 string
 	Provider             string
+	APIMode              string
 	GroupName            string
 	PrimaryModel         string
 	PrimaryStatus        string

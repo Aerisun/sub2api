@@ -161,6 +161,20 @@ func newCodexCatalogMappedAccount(
 	return account
 }
 
+func TestCodexPickerExcludesRetrievalAndTools(t *testing.T) {
+	t.Parallel()
+
+	ids := []string{"nemotron-3.5-embed-8b", "nvidia/nemotron-3.5-rerank-8b",
+		"text-embedding-3-small", "BAAI/bge-reranker-v2-m3", "web_search",
+		"gpt-6-sol", "nemotron-3-ultra", "DeepSeek-V4.1-Flash-1017"}
+	group := &Group{Platform: PlatformComposite, ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: ids}}
+	require.Equal(t, ids, group.ModelAllowlist.FilterForListing(ids))
+	require.Equal(t, ids[5:], FilterCodexModelIDsForGroup(ids, group))
+	body, err := BuildCodexModelsManifest(ids)
+	require.NoError(t, err)
+	require.Equal(t, ids[5:], codexManifestModelSlugs(t, body))
+}
+
 func TestFilterCodexModelIDsForGroupOmitsWildcardKeys(t *testing.T) {
 	t.Parallel()
 
@@ -357,7 +371,7 @@ func TestNewConfiguredCodexModelDescriptorUsesProviderMetadataAndSafeFallback(t 
 	require.NotNil(t, gpt56.DefaultVerbosity)
 	require.Equal(t, "low", *gpt56.DefaultVerbosity)
 	require.True(t, gpt56.SupportsReasoningSummaryParameter)
-	require.Equal(t, "none", gpt56.DefaultReasoningSummary)
+	require.Equal(t, "auto", gpt56.DefaultReasoningSummary)
 
 	gpt56Luna := newConfiguredCodexModelDescriptor("gpt-5.6-luna")
 	require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, effortsFromConfiguredCodexLevels(gpt56Luna.SupportedReasoningLevels))
@@ -385,6 +399,16 @@ func TestNewConfiguredCodexModelDescriptorUsesProviderMetadataAndSafeFallback(t 
 	require.False(t, isOpenAIGPT6AstraModel("gpt-6-other"))
 	require.Equal(t, int64(1_050_000), gpt6Astra.ContextWindow)
 	require.Equal(t, int64(1_050_000), gpt6Astra.MaxContextWindow)
+
+	gpt63Astra := newConfiguredCodexModelDescriptor("gpt-6.3-astra")
+	require.Equal(t, int64(272_000), gpt63Astra.ContextWindow)
+	require.Equal(t, int64(872_000), gpt63Astra.MaxContextWindow)
+	require.Equal(t, "medium", *gpt63Astra.DefaultReasoningLevel)
+	require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, effortsFromConfiguredCodexLevels(gpt63Astra.SupportedReasoningLevels))
+	require.True(t, configuredCodexSupportsPriorityServiceTier("gpt-6.3-astra"))
+	require.False(t, configuredCodexSupportsUltrafastServiceTier("gpt-6.3-astra"))
+	require.Equal(t, "gpt-6.3-astra", normalizeCodexModel("openai/gpt-6.3-astra"))
+
 	gpt6 := newConfiguredCodexModelDescriptor("gpt-6")
 	require.Equal(t, "GPT-6 (Astra)", gpt6.DisplayName)
 	require.True(t, strings.HasPrefix(strings.TrimSpace(gpt6.ModelMessages.InstructionsTemplate), "You are Codex, an agent based on GPT-6."))
@@ -427,6 +451,23 @@ func TestNewConfiguredCodexModelDescriptorUsesProviderMetadataAndSafeFallback(t 
 	require.NotEmpty(t, custom.ModelMessages.InstructionsTemplate)
 	require.Equal(t, "auto", custom.DefaultReasoningSummary)
 	require.Equal(t, configuredCodexTruncationPolicy{Mode: "bytes", Limit: 10_000}, custom.TruncationPolicy)
+}
+
+func TestBuildCodexModelsManifestUsesPickerOrderAndNames(t *testing.T) {
+	ids := []string{"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "DeepSeek-V4.1-Flash-1017"}
+	body, err := BuildCodexModelsManifest(ids)
+	require.NoError(t, err)
+	var manifest struct {
+		Models []configuredCodexModelDescriptor `json:"models"`
+	}
+	require.NoError(t, json.Unmarshal(body, &manifest))
+	require.Len(t, manifest.Models, len(ids))
+	names := []string{"GPT-6.3 Astra", "GPT-6.2 Sol", "GPT-6.2 Astra", "DeepSeek V4.1 Flash 1017"}
+	for i, model := range manifest.Models {
+		require.Equal(t, ids[i], model.Slug)
+		require.Equal(t, names[i], model.DisplayName)
+		require.Equal(t, configuredCodexModelPriority+i, model.Priority)
+	}
 }
 
 func TestBuildCodexModelsManifestUsesGPT6AstraInstructions(t *testing.T) {
@@ -1618,7 +1659,8 @@ func TestIsRetryableCodexModelsManifestTransportError(t *testing.T) {
 			retryable: true,
 		},
 		{
-			name:      "typed HTTP2 GOAWAY",
+			name: "typed HTTP2 GOAWAY",
+			//nolint:staticcheck // Exercise the retained compatibility error alongside the stdlib case.
 			err:       http2.GoAwayError{ErrCode: http2.ErrCodeNo},
 			retryable: true,
 		},
@@ -2355,7 +2397,7 @@ func TestCompleteAPIKeyCodexModelsManifestForClientFiltersOfficialNonAgentModels
 	require.Equal(t, codexModelsManifestBodyETag(manifest.Body), manifest.ETag)
 }
 
-func TestAdjustAPIKeyCodexModelsManifest(t *testing.T) {
+func TestAdjustCodexModelsManifestForHostedWebSearch(t *testing.T) {
 	tests := []struct {
 		name string
 		body string
@@ -2380,7 +2422,7 @@ func TestAdjustAPIKeyCodexModelsManifest(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := adjustAPIKeyCodexModelsManifest([]byte(tt.body), nil)
+			got, err := adjustCodexModelsManifestForHostedWebSearch([]byte(tt.body), nil)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, string(got))
 		})
@@ -2410,9 +2452,10 @@ func TestFetchCodexModelsManifestAPIKeyDisablesResponsesLiteForAffectedModels(t 
 	require.Equal(t, manifest.ETag, notModified.ETag)
 }
 
-func TestFetchCodexModelsManifestOAuthPreservesResponsesLite(t *testing.T) {
-	const manifestBody = ` {"models":[{"slug":"gpt-5.6-sol","use_responses_lite":true},{"slug":"gpt-6.1-sol","context_window":500000,"max_context_window":1000000,"use_responses_lite":true}]} `
+func TestFetchCodexModelsManifestOAuthAdvertisesHostedWebSearch(t *testing.T) {
+	const manifestBody = ` {"models":[{"slug":"gpt-6.1-sol","use_responses_lite":true},{"slug":"gpt-5.6-codex","use_responses_lite":true}]} `
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"upstream-models"`)
 		_, _ = w.Write([]byte(manifestBody))
 	}))
 	defer server.Close()
@@ -2423,7 +2466,9 @@ func TestFetchCodexModelsManifestOAuthPreservesResponsesLite(t *testing.T) {
 	s := &OpenAIGatewayService{}
 	manifest, err := s.FetchCodexModelsManifest(context.Background(), newCodexModelsTestAccount(), "0.145.0", "")
 	require.NoError(t, err)
-	require.Equal(t, manifestBody, string(manifest.Body))
+	require.JSONEq(t, `{"models":[{"slug":"gpt-6.1-sol","use_responses_lite":false},{"slug":"gpt-5.6-codex","use_responses_lite":true}]}`, string(manifest.Body))
+	require.Equal(t, codexModelsManifestBodyETag(manifest.Body), manifest.ETag)
+	require.Equal(t, `"upstream-models"`, manifest.upstreamETag)
 }
 
 func TestConvertOpenAIModelListToCompleteCodexManifest(t *testing.T) {

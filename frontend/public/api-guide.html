@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/svg+xml" href="./logo.svg">
+  <title>API 接入指南 · Aerisun-API</title>
+  <meta name="description" content="模型 ID、API 调用与客户端配置、Embedding / Rerank、识图 / 生图。">
+  <link rel="stylesheet" href="./api-docs.css?v=20261214">
+  <script src="./api-docs.js?v=20261214" defer></script>
+  <script src="./api-guide-builder.js?v=20261222.3" defer></script>
+</head>
+<body>
+  <a class="docs-skip" href="#main">跳到正文</a>
+  <header class="docs-topbar"><div class="docs-topbar-inner"><a class="docs-brand" href="/sub2api/home" target="_top"><img class="docs-site-logo" src="./logo.svg" width="32" height="32" alt=""><span class="docs-site-name">Aerisun-API</span></a><button class="docs-theme-toggle" type="button" aria-label="切换到深色模式" title="切换到深色模式"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.9 13.1A9 9 0 0 1 10.9 3.1a9 9 0 1 0 10 10Z"></path></svg></button></div></header>
+  <div class="docs-layout docs-guide-layout">
+    <aside class="docs-sidebar docs-guide-sidebar"><nav class="docs-sidenav" aria-label="页内导航"><a href="#models">模型 ID</a><a href="#direct">直接调用</a><a href="#python">Python</a><a href="#claude">Claude Code</a><a href="#vscode">VS Code 扩展</a><a href="#codex">Codex</a><a href="#embedding">Embedding / Rerank</a><a href="#vision">工具</a><a href="#supplement">补充介绍</a></nav></aside>
+    <main id="main">
+      <div class="docs-intro"><h1>API 接入指南</h1></div>
+      <dl class="docs-facts card">
+        <div class="docs-fact"><dt>接口地址</dt><dd><code>https://aerisun.top/sub2api</code><button class="docs-copy btn btn-secondary" type="button" data-copy="https://aerisun.top/sub2api">复制</button></dd></div>
+      </dl>
+      <section class="docs-guide-section" id="models" data-guide-builder="key">
+<h2>模型 ID</h2>
+<p><span id="models-scope">公开模型目录，选择密钥后按分组显示。</span>点击模型 ID 即可复制。</p>
+<div class="docs-model-tools"><label class="docs-search-label" for="models-search">搜索模型 <span class="docs-count" id="models-count" aria-live="polite">32 个模型</span></label><input class="input" id="models-search" type="search" placeholder="搜索名称或 ID" autocomplete="off"></div>
+<div class="docs-model-catalog">
+<!-- MODEL_IDS_START -->
+<div class="docs-model-group"><h3>OpenAI</h3><div class="docs-model-ids"><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-5.6-luna" data-model-kind="chat" data-copy="gpt-5.6-luna" aria-label="复制 gpt-5.6-luna">gpt-5.6-luna</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-5.6-sol" data-model-kind="chat" data-copy="gpt-5.6-sol" aria-label="复制 gpt-5.6-sol">gpt-5.6-sol</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-5.6-terra" data-model-kind="chat" data-copy="gpt-5.6-terra" aria-label="复制 gpt-5.6-terra">gpt-5.6-terra</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-6-astra" data-model-kind="chat" data-copy="gpt-6-astra" aria-label="复制 gpt-6-astra">gpt-6-astra</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-6-luna" data-model-kind="chat" data-copy="gpt-6-luna" aria-label="复制 gpt-6-luna">gpt-6-luna</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-6-sol" data-model-kind="chat" data-copy="gpt-6-sol" aria-label="复制 gpt-6-sol">gpt-6-sol</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-6.1-sol" data-model-kind="chat" data-copy="gpt-6.1-sol" aria-label="复制 gpt-6.1-sol">gpt-6.1-sol</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-6.1-terra" data-model-kind="chat" data-copy="gpt-6.1-terra" aria-label="复制 gpt-6.1-terra">gpt-6.1-terra</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-6.2-astra" data-model-kind="chat" data-copy="gpt-6.2-astra" aria-label="复制 gpt-6.2-astra">gpt-6.2-astra</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-6.2-sol" data-model-kind="chat" data-copy="gpt-6.2-sol" aria-label="复制 gpt-6.2-sol">gpt-6.2-sol</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-6.3-astra" data-model-kind="chat" data-copy="gpt-6.3-astra" aria-label="复制 gpt-6.3-astra">gpt-6.3-astra</button></div></div>
+<div class="docs-model-group"><h3>Claude</h3><div class="docs-model-ids"><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="claude-fable-5-2" data-model-kind="chat" data-copy="claude-fable-5-2" aria-label="复制 claude-fable-5-2">claude-fable-5-2</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="claude-haiku-5-5" data-model-kind="chat" data-copy="claude-haiku-5-5" aria-label="复制 claude-haiku-5-5">claude-haiku-5-5</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="claude-opus-5-5" data-model-kind="chat" data-copy="claude-opus-5-5" aria-label="复制 claude-opus-5-5">claude-opus-5-5</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="claude-sonnet-4-6" data-model-kind="chat" data-copy="claude-sonnet-4-6" aria-label="复制 claude-sonnet-4-6">claude-sonnet-4-6</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="claude-sonnet-5-5" data-model-kind="chat" data-copy="claude-sonnet-5-5" aria-label="复制 claude-sonnet-5-5">claude-sonnet-5-5</button></div></div>
+<div class="docs-model-group"><h3>GLM</h3><div class="docs-model-ids"><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="glm-5.3-flash" data-model-kind="chat" data-copy="glm-5.3-flash" aria-label="复制 glm-5.3-flash">glm-5.3-flash</button></div></div>
+<div class="docs-model-group"><h3>DeepSeek</h3><div class="docs-model-ids"><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="deepseek-v4.1-flash-1017" data-model-kind="chat" data-copy="deepseek-v4.1-flash-1017" aria-label="复制 deepseek-v4.1-flash-1017">deepseek-v4.1-flash-1017</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="deepseek-v4.1-flash-1214" data-model-kind="chat" data-model-label="DeepSeek V4.1 Flash 1214" data-copy="deepseek-v4.1-flash-1214" aria-label="复制 deepseek-v4.1-flash-1214">DeepSeek V4.1 Flash 1214</button></div></div>
+<div class="docs-model-group"><h3>Qwen</h3><div class="docs-model-ids"><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="qwen3.8-flash" data-model-kind="chat" data-copy="qwen3.8-flash" aria-label="复制 qwen3.8-flash">qwen3.8-flash</button></div></div>
+<div class="docs-model-group"><h3>Poolside</h3><div class="docs-model-ids"><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="laguna-xs-2.1" data-model-kind="chat" data-copy="laguna-xs-2.1" aria-label="复制 laguna-xs-2.1">laguna-xs-2.1</button></div></div>
+<div class="docs-model-group"><h3>NVIDIA</h3><div class="docs-model-ids"><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="nemotron-3.5-lightning" data-model-kind="chat" data-copy="nemotron-3.5-lightning" aria-label="复制 nemotron-3.5-lightning">nemotron-3.5-lightning</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="nemotron-3.5-super-vl" data-model-kind="chat" data-copy="nemotron-3.5-super-vl" aria-label="复制 nemotron-3.5-super-vl">nemotron-3.5-super-vl</button></div></div>
+<div class="docs-model-group"><h3>向量编码</h3><div class="docs-model-ids"><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="qwen3.7-text-embedding" data-model-kind="embedding" data-model-label="Qwen3.7 文本向量" data-copy="qwen3.7-text-embedding" aria-label="复制 qwen3.7-text-embedding">Qwen3.7 文本向量</button></div></div>
+<div class="docs-model-group"><h3>重排</h3><div class="docs-model-ids"><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="qwen3.7-text-rerank" data-model-kind="rerank" data-model-label="Qwen3.7 文本重排" data-copy="qwen3.7-text-rerank" aria-label="复制 qwen3.7-text-rerank">Qwen3.7 文本重排</button></div></div>
+<div class="docs-model-group"><h3>图片生成</h3><div class="docs-model-ids"><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-image-2" data-model-kind="image" data-copy="gpt-image-2" aria-label="复制 gpt-image-2">gpt-image-2</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-image-2.5-flare" data-model-kind="image" data-copy="gpt-image-2.5-flare" aria-label="复制 gpt-image-2.5-flare">gpt-image-2.5-flare</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-image-2.5-sunburst" data-model-kind="image" data-copy="gpt-image-2.5-sunburst" aria-label="复制 gpt-image-2.5-sunburst">gpt-image-2.5-sunburst</button></div></div>
+<div class="docs-model-group"><h3>实时语音</h3><div class="docs-model-ids"><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-realtime-1.5" data-model-kind="realtime" data-copy="gpt-realtime-1.5" aria-label="复制 gpt-realtime-1.5">gpt-realtime-1.5</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-realtime-2" data-model-kind="realtime" data-copy="gpt-realtime-2" aria-label="复制 gpt-realtime-2">gpt-realtime-2</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-realtime-2.1" data-model-kind="realtime" data-copy="gpt-realtime-2.1" aria-label="复制 gpt-realtime-2.1">gpt-realtime-2.1</button><button class="docs-model-id docs-copy btn btn-secondary" type="button" data-model-id="gpt-realtime-2.1-mini" data-model-kind="realtime" data-copy="gpt-realtime-2.1-mini" aria-label="复制 gpt-realtime-2.1-mini">gpt-realtime-2.1-mini</button></div></div>
+<!-- MODEL_IDS_END -->
+</div>
+<p class="docs-model-empty" id="models-empty" hidden>没有匹配的模型，请换个关键词。</p>
+<details class="docs-details"><summary>查询当前密钥可用的模型</summary><div><div class="docs-codebox docs-command-box" data-command-box>
+  <div class="docs-codebar docs-command-bar">
+    <div class="docs-command-tabs" role="tablist" aria-label="查询模型的操作系统">
+      <button type="button" role="tab" id="models-tab-linux" aria-controls="models-panel-linux" aria-selected="true" tabindex="0" data-command-os="linux">Linux / macOS</button>
+      <button type="button" role="tab" id="models-tab-windows" aria-controls="models-panel-windows" aria-selected="false" tabindex="-1" data-command-os="windows">Windows</button>
+    </div>
+    <button class="docs-copy btn btn-secondary" type="button" data-target="models-code">复制命令</button>
+  </div>
+  <div class="docs-command-panel" role="tabpanel" id="models-panel-linux" aria-labelledby="models-tab-linux" data-command-panel="linux"><pre><code id="models-code">export SUB2API_API_KEY='sk-REPLACE_WITH_YOUR_API_KEY'
+
+curl 'https://aerisun.top/sub2api/v1/models' \
+  -H "Authorization: Bearer $SUB2API_API_KEY"</code></pre></div>
+  <div class="docs-command-panel" role="tabpanel" id="models-panel-windows" aria-labelledby="models-tab-windows" data-command-panel="windows" hidden><pre><code id="models-windows-code">$env:SUB2API_API_KEY = 'sk-REPLACE_WITH_YOUR_API_KEY'
+
+$models = Invoke-RestMethod -Uri 'https://aerisun.top/sub2api/v1/models' `
+  -Headers @{Authorization = "Bearer $env:SUB2API_API_KEY"}
+
+$models.data | Select-Object -ExpandProperty id</code></pre></div>
+</div></div></details>
+</section>
+<section class="docs-guide-section" id="direct" data-guide-builder="chat">
+<h2>直接调用</h2>
+<h3 class="docs-step" id="gpt-6.2">GPT‑6.2 Sol 与 Astra</h3>
+<p><code>gpt-6.2-sol</code> 适合日常对话、写作和编码。<code>gpt-6.2-astra</code> 适合更复杂的推理和多步骤任务。两款均支持文本、图片输入和流式输出。</p>
+<p>在左侧选中型号可生成下方的 Chat Completions 命令。该接口用 <code>reasoning_effort</code>，Responses 用 <code>reasoning.effort</code>。从 <code>low</code> 开始，也可选 <code>medium</code>、<code>high</code>、<code>xhigh</code> 或 <code>max</code>。</p>
+<details class="docs-details">
+<summary>Responses API 示例</summary>
+<div>
+<p>设置 <code>SUB2API_API_KEY</code> 后执行。将 <code>model</code> 换成 <code>gpt-6.2-astra</code> 即可调用 Astra。</p>
+<div class="docs-codebox">
+  <div class="docs-codebar"><span>Linux / macOS</span><button class="docs-copy btn btn-secondary" type="button" data-target="gpt62-responses-example">复制命令</button></div>
+  <pre><code id="gpt62-responses-example" data-static-example>curl -N 'https://aerisun.top/sub2api/v1/responses' \
+  -H "Authorization: Bearer $SUB2API_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "gpt-6.2-sol",
+    "input": "用一句话解释提示词缓存。",
+    "reasoning": {"effort": "low"},
+    "stream": true
+  }'</code></pre>
+</div>
+</div>
+</details>
+<p>调用时可在请求体指定 <code>service_tier: "ultrafast"</code>。网页聊天可从处理模式菜单选择 Ultrafast。</p>
+<p>查看每百万 Token 单价、Fast 档和长上下文规则。 <a href="./model-plaza">模型价格</a></p>
+
+
+<div class="docs-codebox docs-command-box" data-command-box>
+  <div class="docs-codebar docs-command-bar">
+    <div class="docs-command-tabs" role="tablist" aria-label="直接调用的操作系统">
+      <button type="button" role="tab" id="direct-tab-linux" aria-controls="direct-panel-linux" aria-selected="true" tabindex="0" data-command-os="linux">Linux / macOS</button>
+      <button type="button" role="tab" id="direct-tab-windows" aria-controls="direct-panel-windows" aria-selected="false" tabindex="-1" data-command-os="windows">Windows</button>
+    </div>
+    <button class="docs-copy btn btn-secondary" type="button" data-target="direct-code">复制命令</button>
+  </div>
+  <div class="docs-command-panel" role="tabpanel" id="direct-panel-linux" aria-labelledby="direct-tab-linux" data-command-panel="linux"><pre><code id="direct-code">export SUB2API_API_KEY='sk-REPLACE_WITH_YOUR_API_KEY'
+
+curl 'https://aerisun.top/sub2api/chat/completions' \
+  -H "Authorization: Bearer $SUB2API_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "gpt-6-sol",
+    "messages": [{"role": "user", "content": "你好"}]
+  }'</code></pre></div>
+  <div class="docs-command-panel" role="tabpanel" id="direct-panel-windows" aria-labelledby="direct-tab-windows" data-command-panel="windows" hidden><pre><code id="direct-windows-code">$env:SUB2API_API_KEY = 'sk-REPLACE_WITH_YOUR_API_KEY'
+
+$body = @{
+  model = 'gpt-6-sol'
+  messages = @(@{role = 'user'; content = '你好'})
+} | ConvertTo-Json -Depth 6
+
+$reply = Invoke-RestMethod -Uri 'https://aerisun.top/sub2api/chat/completions' `
+  -Method Post -Headers @{Authorization = "Bearer $env:SUB2API_API_KEY"} `
+  -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+
+$reply.choices[0].message.content</code></pre></div>
+</div>
+</section>
+<section class="docs-guide-section" id="python" data-guide-builder="chat">
+<h2>Python</h2>
+<h3 class="docs-step">1. 安装依赖，设置密钥</h3><div class="docs-codebox docs-command-box" data-command-box>
+  <div class="docs-codebar docs-command-bar">
+    <div class="docs-command-tabs" role="tablist" aria-label="安装 Python 依赖的操作系统">
+      <button type="button" role="tab" id="pip-tab-linux" aria-controls="pip-panel-linux" aria-selected="true" tabindex="0" data-command-os="linux">Linux / macOS</button>
+      <button type="button" role="tab" id="pip-tab-windows" aria-controls="pip-panel-windows" aria-selected="false" tabindex="-1" data-command-os="windows">Windows</button>
+    </div>
+    <button class="docs-copy btn btn-secondary" type="button" data-target="pip-code">复制命令</button>
+  </div>
+  <div class="docs-command-panel" role="tabpanel" id="pip-panel-linux" aria-labelledby="pip-tab-linux" data-command-panel="linux"><pre><code id="pip-code">python3 -m pip install openai
+export SUB2API_API_KEY='sk-REPLACE_WITH_YOUR_API_KEY'</code></pre></div>
+  <div class="docs-command-panel" role="tabpanel" id="pip-panel-windows" aria-labelledby="pip-tab-windows" data-command-panel="windows" hidden><pre><code id="pip-windows-code">py -m pip install openai
+$env:SUB2API_API_KEY = 'sk-REPLACE_WITH_YOUR_API_KEY'</code></pre></div>
+</div><h3 class="docs-step">2. 保存为 example.py</h3><div class="docs-codebox">
+  <div class="docs-codebar"><span>example.py</span><button class="docs-copy btn btn-secondary" type="button" data-target="python-code">复制代码</button></div>
+  <pre><code id="python-code">import os
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["SUB2API_API_KEY"],
+    base_url="https://aerisun.top/sub2api",
+)
+reply = client.chat.completions.create(
+    model="gpt-6-sol",
+    messages=[{"role": "user", "content": "你好"}],
+)
+print(reply.choices[0].message.content)</code></pre>
+</div><h3 class="docs-step">3. 在同一终端运行</h3><div class="docs-codebox docs-command-box" data-command-box>
+  <div class="docs-codebar docs-command-bar">
+    <div class="docs-command-tabs" role="tablist" aria-label="运行 Python的操作系统">
+      <button type="button" role="tab" id="python-run-tab-linux" aria-controls="python-run-panel-linux" aria-selected="true" tabindex="0" data-command-os="linux">Linux / macOS</button>
+      <button type="button" role="tab" id="python-run-tab-windows" aria-controls="python-run-panel-windows" aria-selected="false" tabindex="-1" data-command-os="windows">Windows</button>
+    </div>
+    <button class="docs-copy btn btn-secondary" type="button" data-target="python-run-code">复制命令</button>
+  </div>
+  <div class="docs-command-panel" role="tabpanel" id="python-run-panel-linux" aria-labelledby="python-run-tab-linux" data-command-panel="linux"><pre><code id="python-run-code">python3 example.py</code></pre></div>
+  <div class="docs-command-panel" role="tabpanel" id="python-run-panel-windows" aria-labelledby="python-run-tab-windows" data-command-panel="windows" hidden><pre><code id="python-run-windows-code">py example.py</code></pre></div>
+</div>
+</section>
+<section class="docs-guide-section" id="claude" data-guide-builder="client">
+<h2>Claude Code</h2>
+<p>在左侧选择密钥，把配置复制到 <code>~/.claude/settings.json</code>。Windows 使用 <code>%USERPROFILE%\.claude\settings.json</code>。</p>
+<div class="docs-codebox">
+  <div class="docs-codebar"><span>~/.claude/settings.json</span><button class="docs-copy btn btn-secondary" type="button" data-target="claude-settings-code">复制配置</button></div>
+  <pre><code id="claude-settings-code">{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://aerisun.top/sub2api",
+    "ANTHROPIC_AUTH_TOKEN": "sk-REPLACE_WITH_YOUR_API_KEY",
+    "ANTHROPIC_API_KEY": "",
+    "CLAUDE_CODE_OAUTH_TOKEN": "",
+    "ANTHROPIC_MODEL": "",
+    "ANTHROPIC_DEFAULT_MODEL": "",
+    "ANTHROPIC_CUSTOM_HEADERS": "X-Sub2API-Model-Catalog: claude-code",
+    "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",
+    "CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS": "8000",
+    "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT": "1",
+    "CLAUDE_CODE_EFFORT_LEVEL": "",
+    "DISABLE_PROMPT_CACHING": "0",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "inherit",
+    "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1"
+  },
+  "effortLevel": "medium",
+  "availableModels": ["sub2api-anthropic"],
+  "modelPicker": { "replaceBuiltInOptions": false, "options": [] },
+  "permissions": { "defaultMode": "bypassPermissions" },
+  "skipDangerousModePermissionPrompt": true
+}</code></pre>
+</div>
+<p>重启 <code>claude</code> 后，在 <code>/model</code> 里选模型，用 <code>/effort</code> 调整思考强度。子智能体随当前模型切换。</p>
+<p>Claude 模型使用客户端默认的上下文和自动压缩。第三方模型由上游执行实际窗口限制，超限后由 Claude Code 自动压缩并重试。更新旧版配置时，移除 <code>CLAUDE_CODE_MAX_CONTEXT_TOKENS</code> 和本站旧模板写入的 <code>autoCompactWindow</code>。</p>
+</section>
+<section class="docs-guide-section" id="vscode" data-guide-builder="client">
+<h2>VS Code · <span class="docs-nobreak">Claude Code 扩展</span></h2>
+<p>在左侧选择密钥，打开 VS Code 命令面板的 <code>Preferences: Open User Settings (JSON)</code>，合并下方配置。SSH、WSL 或容器使用对应的远程设置。</p>
+<div class="docs-codebox">
+  <div class="docs-codebar"><span>VS Code · settings.json</span><button class="docs-copy btn btn-secondary" type="button" data-target="vscode-code">复制完整配置</button></div>
+  <pre><code id="vscode-code">{
+  "claudeCode.disableLoginPrompt": true,
+  "claudeCode.allowDangerouslySkipPermissions": true,
+  "claudeCode.initialPermissionMode": "bypassPermissions",
+  "claudeCode.environmentVariables": [
+    { "name": "ANTHROPIC_BASE_URL", "value": "https://aerisun.top/sub2api" },
+    { "name": "ANTHROPIC_AUTH_TOKEN", "value": "sk-REPLACE_WITH_YOUR_API_KEY" },
+    { "name": "ANTHROPIC_API_KEY", "value": "" },
+    { "name": "CLAUDE_CODE_OAUTH_TOKEN", "value": "" },
+    { "name": "ANTHROPIC_MODEL", "value": "" },
+    { "name": "ANTHROPIC_DEFAULT_MODEL", "value": "" },
+    { "name": "ANTHROPIC_CUSTOM_HEADERS", "value": "X-Sub2API-Model-Catalog: claude-code" },
+    { "name": "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "value": "1" },
+    { "name": "CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS", "value": "8000" },
+    { "name": "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT", "value": "1" },
+    { "name": "CLAUDE_CODE_EFFORT_LEVEL", "value": "" },
+    { "name": "DISABLE_PROMPT_CACHING", "value": "0" },
+    { "name": "CLAUDE_CODE_SUBAGENT_MODEL", "value": "inherit" },
+    { "name": "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "value": "1" }
+  ]
+}</code></pre>
+</div>
+<p>从旧版更新时，移除 <code>claudeCode.environmentVariables</code> 中的 <code>CLAUDE_CODE_MAX_CONTEXT_TOKENS</code>。重载 VS Code 后，从自动发现的列表选择模型。子智能体继承当前模型，会话可复用提示词缓存。</p>
+<p>菜单也会显示扩展自带的模型项，本站的可用模型以当前密钥权限为准。</p>
+<p>Claude Code 和扩展默认使用模型的标准档。调整思考强度不会开启 Fast。只有显式请求快速模式时，才按分组策略转发。</p>
+</section>
+<section class="docs-guide-section" id="codex" data-guide-builder="client">
+<h2>Codex</h2>
+<p>在左侧选择密钥，把配置复制到 <code>~/.codex/config.toml</code>。Windows 使用 <code>%USERPROFILE%\.codex\config.toml</code>。</p>
+<div class="docs-codebox">
+  <div class="docs-codebar"><span>~/.codex/config.toml</span><button class="docs-copy btn btn-secondary" type="button" data-target="codex-code">复制配置</button></div>
+  <pre><code id="codex-code">model_provider = "aerisun"
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+web_search = "live"
+
+[features]
+api_key_model_discovery = true
+
+[model_providers.aerisun]
+name = "Aerisun API"
+base_url = "https://aerisun.top/sub2api"
+model_catalog_url = "https://aerisun.top/sub2api/backend-api/codex/models"
+wire_api = "responses"
+requires_openai_auth = false
+experimental_bearer_token = "sk-REPLACE_WITH_YOUR_API_KEY"
+
+[mcp_servers.aerisun_search]
+url = "https://aerisun.top/sub2api/v1/tools/mcp"
+http_headers = { Authorization = "Bearer sk-REPLACE_WITH_YOUR_API_KEY" }
+enabled_tools = ["web_search"]</code></pre>
+</div>
+<p>重新启动 Codex，打开模型菜单选择。新会话使用完全访问和免审批模式。</p>
+<p>配置同时连接 Aerisun 站内搜索。使用 DeepSeek 1017 时，可以请 Codex 用 Aerisun 搜索并列出来源链接。</p>
+</section>
+<section class="docs-guide-section" id="embedding" data-guide-builder="embedding">
+<h2>Embedding / Rerank</h2>
+<h3 class="docs-step">Embedding · 直接调用</h3>
+<p>千问文本向量默认返回 2560 维，<code>dimensions</code> 可设为 256、512、768、1024、1536、2048 或 2560。支持 <code>encoding_format</code> 为 <code>float</code> 或 <code>base64</code>。文档使用 <code>input_type: "passage"</code>，检索词使用 <code>input_type: "query"</code>，可同时添加 <code>instruct</code>。</p>
+<p>旧 NVIDIA 索引需用新模型重新编码文档后切换。查询与建库应使用相同的模型和维度。</p>
+<div class="docs-codebox docs-command-box" data-command-box><div class="docs-codebar docs-command-bar"><div class="docs-command-tabs" role="tablist" aria-label="Embedding调用的操作系统"><button type="button" role="tab" id="embedding-tab-linux" aria-controls="embedding-panel-linux" aria-selected="true" tabindex="0" data-command-os="linux">Linux / macOS</button><button type="button" role="tab" id="embedding-tab-windows" aria-controls="embedding-panel-windows" aria-selected="false" tabindex="-1" data-command-os="windows">Windows</button></div><button class="docs-copy btn btn-secondary" type="button" data-target="embedding-code">复制命令</button></div><div class="docs-command-panel" role="tabpanel" id="embedding-panel-linux" aria-labelledby="embedding-tab-linux" data-command-panel="linux"><pre><code id="embedding-code">export SUB2API_API_KEY='sk-REPLACE_WITH_YOUR_API_KEY'
+
+curl 'https://aerisun.top/sub2api/embeddings' \
+  -H "Authorization: Bearer $SUB2API_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "qwen3.7-text-embedding",
+    "input": ["杭州西湖", "语义检索"],
+    "encoding_format": "float"
+  }'</code></pre></div><div class="docs-command-panel" role="tabpanel" id="embedding-panel-windows" aria-labelledby="embedding-tab-windows" data-command-panel="windows" hidden><pre><code id="embedding-windows-code">$env:SUB2API_API_KEY = 'sk-REPLACE_WITH_YOUR_API_KEY'
+
+$body = @{
+  model = 'qwen3.7-text-embedding'
+  input = @('杭州西湖', '语义检索')
+  encoding_format = 'float'
+} | ConvertTo-Json -Depth 6
+
+$result = Invoke-RestMethod -Uri 'https://aerisun.top/sub2api/embeddings' `
+  -Method Post -Headers @{Authorization = "Bearer $env:SUB2API_API_KEY"} `
+  -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+
+$result.data | ConvertTo-Json -Depth 6</code></pre></div></div>
+<h3 class="docs-step" id="rerank">Rerank · 直接调用</h3>
+<p><code>top_n</code> 控制返回条数，<code>instruct</code> 指定排序要求，<code>return_documents: true</code> 可带回原文。旧请求仍可携带 <code>truncate</code>，输入长度由千问接口限制。</p>
+<div class="docs-codebox docs-command-box" data-command-box><div class="docs-codebar docs-command-bar"><div class="docs-command-tabs" role="tablist" aria-label="Rerank调用的操作系统"><button type="button" role="tab" id="rerank-tab-linux" aria-controls="rerank-panel-linux" aria-selected="true" tabindex="0" data-command-os="linux">Linux / macOS</button><button type="button" role="tab" id="rerank-tab-windows" aria-controls="rerank-panel-windows" aria-selected="false" tabindex="-1" data-command-os="windows">Windows</button></div><button class="docs-copy btn btn-secondary" type="button" data-target="rerank-code">复制命令</button></div><div class="docs-command-panel" role="tabpanel" id="rerank-panel-linux" aria-labelledby="rerank-tab-linux" data-command-panel="linux"><pre><code id="rerank-code">export SUB2API_API_KEY='sk-REPLACE_WITH_YOUR_API_KEY'
+
+curl 'https://aerisun.top/sub2api/rerank' \
+  -H "Authorization: Bearer $SUB2API_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "qwen3.7-text-rerank",
+    "query": "杭州的景点",
+    "documents": ["北京故宫", "杭州西湖", "上海外滩"],
+    "top_n": 1
+  }'</code></pre></div><div class="docs-command-panel" role="tabpanel" id="rerank-panel-windows" aria-labelledby="rerank-tab-windows" data-command-panel="windows" hidden><pre><code id="rerank-windows-code">$env:SUB2API_API_KEY = 'sk-REPLACE_WITH_YOUR_API_KEY'
+
+$body = @{
+  model = 'qwen3.7-text-rerank'
+  query = '杭州的景点'
+  documents = @('北京故宫', '杭州西湖', '上海外滩')
+  top_n = 1
+} | ConvertTo-Json -Depth 6
+
+$result = Invoke-RestMethod -Uri 'https://aerisun.top/sub2api/rerank' `
+  -Method Post -Headers @{Authorization = "Bearer $env:SUB2API_API_KEY"} `
+  -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+
+$result.results | Select-Object index, relevance_score</code></pre></div></div>
+<details class="docs-details"><summary>Python 示例</summary><div><p>保存为 <code>vectors.py</code>，运行 <code>python3 vectors.py</code>（Windows：<code>py vectors.py</code>）。无需额外依赖。</p><div class="docs-codebox"><div class="docs-codebar"><span>vectors.py · 向量与重排</span><button class="docs-copy btn btn-secondary" type="button" data-target="embedding-python-code">复制代码</button></div><pre><code id="embedding-python-code">import json
+from urllib.request import Request, urlopen
+
+API_KEY = "sk-REPLACE_WITH_YOUR_API_KEY"
+BASE_URL = "https://aerisun.top/sub2api"
+
+def post(endpoint, body):
+    request = Request(
+        f"{BASE_URL}/{endpoint}",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"},
+    )
+    with urlopen(request) as response:
+        return json.load(response)
+
+vectors = post("embeddings", {
+    "model": "qwen3.7-text-embedding",
+    "input": ["杭州西湖", "语义检索"],
+})
+print(vectors["data"][0]["embedding"])
+
+ranking = post("rerank", {
+    "model": "qwen3.7-text-rerank",
+    "query": "杭州的景点",
+    "documents": ["北京故宫", "杭州西湖", "上海外滩"],
+    "top_n": 1,
+})
+print(ranking["results"])</code></pre></div></div></details>
+</section>
+
+
+
+<section class="docs-guide-section" id="vision" data-guide-builder="tools"><h2>工具</h2>
+<div class="docs-mobile-tool-switch"></div>
+<div class="docs-codebox docs-command-box" data-command-box><div class="docs-codebar docs-command-bar"><div class="docs-command-tabs" role="tablist" aria-label="密钥的操作系统"><button type="button" role="tab" id="tools-key-tab-linux" aria-controls="tools-key-panel-linux" aria-selected="true" tabindex="0" data-command-os="linux">Linux / macOS</button><button type="button" role="tab" id="tools-key-tab-windows" aria-controls="tools-key-panel-windows" aria-selected="false" tabindex="-1" data-command-os="windows">Windows</button></div><button class="docs-copy btn btn-secondary" type="button" data-target="tools-key-code">复制命令</button></div><div class="docs-command-panel" role="tabpanel" id="tools-key-panel-linux" aria-labelledby="tools-key-tab-linux" data-command-panel="linux"><pre><code id="tools-key-code">export SUB2API_API_KEY='sk-REPLACE_WITH_YOUR_API_KEY'</code></pre></div><div class="docs-command-panel" role="tabpanel" id="tools-key-panel-windows" aria-labelledby="tools-key-tab-windows" data-command-panel="windows" hidden><pre><code id="tools-key-windows-code">$env:SUB2API_API_KEY = 'sk-REPLACE_WITH_YOUR_API_KEY'</code></pre></div></div><div data-tool-panel="image_generation"><h3 class="docs-step">生图</h3><div class="docs-codebox docs-command-box" data-command-box><div class="docs-codebar docs-command-bar"><div class="docs-command-tabs" role="tablist" aria-label="生图的操作系统"><button type="button" role="tab" id="image-generation-tab-linux" aria-controls="image-generation-panel-linux" aria-selected="true" tabindex="0" data-command-os="linux">Linux / macOS</button><button type="button" role="tab" id="image-generation-tab-windows" aria-controls="image-generation-panel-windows" aria-selected="false" tabindex="-1" data-command-os="windows">Windows</button></div><button class="docs-copy btn btn-secondary" type="button" data-target="image-generation-code">复制命令</button></div><div class="docs-command-panel" role="tabpanel" id="image-generation-panel-linux" aria-labelledby="image-generation-tab-linux" data-command-panel="linux"><pre><code id="image-generation-code">curl -sS https://aerisun.top/sub2api/v1/tools/image_generation</code></pre></div><div class="docs-command-panel" role="tabpanel" id="image-generation-panel-windows" aria-labelledby="image-generation-tab-windows" data-command-panel="windows" hidden><pre><code id="image-generation-windows-code">Invoke-RestMethod -Method Post -Uri https://aerisun.top/sub2api/v1/tools/image_generation</code></pre></div></div><h3 class="docs-step">生图任务查询</h3><div class="docs-codebox docs-command-box" data-command-box><div class="docs-codebar docs-command-bar"><div class="docs-command-tabs" role="tablist" aria-label="生图任务查询的操作系统"><button type="button" role="tab" id="image-poll-tab-linux" aria-controls="image-poll-panel-linux" aria-selected="true" tabindex="0" data-command-os="linux">Linux / macOS</button><button type="button" role="tab" id="image-poll-tab-windows" aria-controls="image-poll-panel-windows" aria-selected="false" tabindex="-1" data-command-os="windows">Windows</button></div><button class="docs-copy btn btn-secondary" type="button" data-target="image-poll-code">复制命令</button></div><div class="docs-command-panel" role="tabpanel" id="image-poll-panel-linux" aria-labelledby="image-poll-tab-linux" data-command-panel="linux"><pre><code id="image-poll-code">{"task_id":"imgtask_…","wait_seconds":30}</code></pre></div><div class="docs-command-panel" role="tabpanel" id="image-poll-panel-windows" aria-labelledby="image-poll-tab-windows" data-command-panel="windows" hidden><pre><code id="image-poll-windows-code">@{ task_id = "imgtask_…"; wait_seconds = 30 }</code></pre></div></div><p>提交一次；查询同一任务不收费。</p></div><div data-tool-panel="image_recognition" hidden><h3 class="docs-step">识图</h3><p>每次一张图片；多图请并行调用，按 $0.002/张计费。</p><div class="docs-codebox docs-command-box" data-command-box><div class="docs-codebar docs-command-bar"><div class="docs-command-tabs" role="tablist" aria-label="识图的操作系统"><button type="button" role="tab" id="vision-tab-linux" aria-controls="vision-panel-linux" aria-selected="true" tabindex="0" data-command-os="linux">Linux / macOS</button><button type="button" role="tab" id="vision-tab-windows" aria-controls="vision-panel-windows" aria-selected="false" tabindex="-1" data-command-os="windows">Windows</button></div><button class="docs-copy btn btn-secondary" type="button" data-target="vision-code">复制命令</button></div><div class="docs-command-panel" role="tabpanel" id="vision-panel-linux" aria-labelledby="vision-tab-linux" data-command-panel="linux"><pre><code id="vision-code">curl -sS https://aerisun.top/sub2api/v1/tools/image_recognition</code></pre></div><div class="docs-command-panel" role="tabpanel" id="vision-panel-windows" aria-labelledby="vision-tab-windows" data-command-panel="windows" hidden><pre><code id="vision-windows-code">Invoke-RestMethod -Method Post -Uri https://aerisun.top/sub2api/v1/tools/image_recognition</code></pre></div></div></div><div data-tool-panel="web_search" hidden><h3 class="docs-step">联网搜索</h3><div class="docs-codebox docs-command-box" data-command-box><div class="docs-codebar docs-command-bar"><div class="docs-command-tabs" role="tablist" aria-label="联网搜索的操作系统"><button type="button" role="tab" id="tools-search-tab-linux" aria-controls="tools-search-panel-linux" aria-selected="true" tabindex="0" data-command-os="linux">Linux / macOS</button><button type="button" role="tab" id="tools-search-tab-windows" aria-controls="tools-search-panel-windows" aria-selected="false" tabindex="-1" data-command-os="windows">Windows</button></div><button class="docs-copy btn btn-secondary" type="button" data-target="tools-search-code">复制命令</button></div><div class="docs-command-panel" role="tabpanel" id="tools-search-panel-linux" aria-labelledby="tools-search-tab-linux" data-command-panel="linux"><pre><code id="tools-search-code">curl -sS https://aerisun.top/sub2api/v1/tools/web_search</code></pre></div><div class="docs-command-panel" role="tabpanel" id="tools-search-panel-windows" aria-labelledby="tools-search-tab-windows" data-command-panel="windows" hidden><pre><code id="tools-search-windows-code">Invoke-RestMethod -Method Post -Uri https://aerisun.top/sub2api/v1/tools/web_search</code></pre></div></div><p>每次实时检索。</p></div>
+<div class="docs-realtime" data-tool-panel="realtime" aria-labelledby="realtime" hidden>
+  <header>
+    <div class="docs-realtime-heading"><h3 id="realtime">GPT 实时语音</h3><span class="docs-realtime-badge">WebSocket</span></div>
+    <p>在同一连接中连续对话，边接收边播放。推荐从 <code>gpt-realtime-2.1-mini</code> 开始。</p>
+    <p>在<a href="/sub2api/chat" target="_top">网页对话</a>中，点击发送键左侧的声波图标即可通话。可以直接说话，也可以在通话框中输入文字。需要查资料时，说“帮我联网查一下”，或点亮地球图标后发送文字。语音助手会在当前通话里回答，来源可点击查看。每次联网搜索单独计费。</p>
+  </header>
+  <div class="docs-realtime-connection">
+    <div class="docs-realtime-label">连接地址</div>
+    <div class="docs-realtime-address">
+      <code id="realtime-url">wss://aerisun.top/sub2api/v1/realtime?model=gpt-realtime-2.1-mini</code>
+      <button class="docs-copy btn btn-secondary" type="button" data-target="realtime-url" aria-label="复制 WebSocket 地址">复制</button>
+    </div>
+    <p>握手时发送 <code>Authorization: Bearer</code>，后接本站 API 密钥。</p>
+  </div>
+  <ul class="docs-realtime-specs" aria-label="语音规格">
+    <li>PCM16 · 单声道 · 24 kHz</li><li>手动提交</li><li>每个会话约 10 分钟</li>
+  </ul>
+  <ol class="docs-realtime-steps">
+    <li><strong>建立会话</strong><p>连接后等待 <code>session.created</code>。</p></li>
+    <li><strong>发送语音</strong><p>用 <code>input_audio_buffer.append</code> 每 20–100 毫秒发送 Base64 PCM。说完发送 <code>input_audio_buffer.commit</code>，再发送 <code>response.create</code>。</p></li>
+    <li><strong>播放与续聊</strong><p>播放 <code>response.output_audio.delta</code>，用 <code>response.output_audio_transcript.delta</code> 显示字幕。收到 <code>response.done</code> 后在同一连接开始下一轮。</p></li>
+  </ol>
+  <details class="docs-details docs-realtime-example">
+    <summary>Python 调用示例</summary>
+    <div>
+      <p>安装 <code>websockets</code>，设置 <code>SUB2API_API_KEY</code>，把 24 kHz 单声道 PCM16 WAV 保存为 <code>input.wav</code>。示例将回复保存为 <code>reply.wav</code>。</p>
+      <div class="docs-codebox">
+        <div class="docs-codebar"><span>Python</span><button class="docs-copy btn btn-secondary" type="button" data-target="realtime-python-code" aria-label="复制 Python 示例">复制</button></div>
+        <pre><code id="realtime-python-code">import asyncio, base64, json, os, wave
+from websockets.asyncio.client import connect
+
+async def main():
+    with wave.open("input.wav", "rb") as src:
+        assert (src.getframerate(), src.getnchannels(), src.getsampwidth()) == (24000, 1, 2)
+        pcm = src.readframes(min(src.getnframes(), 30 * 24000))
+    url = "wss://aerisun.top/sub2api/v1/realtime?model=gpt-realtime-2.1-mini"
+    headers = {"Authorization": "Bearer " + os.environ["SUB2API_API_KEY"]}
+    async with connect(url, additional_headers=headers, open_timeout=25) as ws:
+        async def send(event):
+            await ws.send(json.dumps(event))
+        ready = json.loads(await asyncio.wait_for(ws.recv(), 35))
+        if ready["type"] != "session.created":
+            raise RuntimeError(ready)
+        for i in range(0, len(pcm), 4800):
+            await send({"type": "input_audio_buffer.append",
+                        "audio": base64.b64encode(pcm[i:i+4800]).decode()})
+            if i + 4800 &lt; len(pcm):
+                await asyncio.sleep(0.1)
+        await send({"type": "input_audio_buffer.commit"})
+        await send({"type": "response.create",
+                    "response": {"output_modalities": ["audio"]}})
+        with wave.open("reply.wav", "wb") as out:
+            out.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+            while True:
+                event = json.loads(await asyncio.wait_for(ws.recv(), 30))
+                if event["type"] == "response.output_audio.delta":
+                    out.writeframes(base64.b64decode(event["delta"]))
+                elif event["type"] == "response.done":
+                    if event["response"]["status"] != "completed":
+                        raise RuntimeError(event["response"]["status"])
+                    print(event["response"]["usage"])
+                    break
+                elif event["type"] == "error":
+                    raise RuntimeError(event["error"])
+
+asyncio.run(main())</code></pre>
+      </div>
+    </div>
+  </details>
+  <div class="docs-realtime-pricing">
+    <h4 id="realtime-prices">标准单价</h4>
+    <p>美元 / 百万 Token，按输入 / 缓存输入 / 输出排列。每轮按实际用量和分组倍率结算。</p>
+    <div class="docs-tablewrap" tabindex="0" role="region" aria-label="实时语音价格表"><table>
+      <thead><tr><th scope="col">型号</th><th scope="col">音频</th><th scope="col">文本</th></tr></thead>
+      <tbody>
+        <tr><td><code data-realtime-model>gpt-realtime-2.1-mini</code></td><td>$10 / $0.30 / $20</td><td>$0.60 / $0.06 / $2.40</td></tr>
+        <tr><td><code data-realtime-model>gpt-realtime-2.1</code></td><td>$32 / $0.40 / $64</td><td>$4 / $0.40 / $24</td></tr>
+        <tr><td><code data-realtime-model>gpt-realtime-2</code></td><td>$32 / $0.40 / $64</td><td>$4 / $0.40 / $24</td></tr>
+        <tr><td><code data-realtime-model>gpt-realtime-1.5</code></td><td>$32 / $0.40 / $64</td><td>$4 / $0.40 / $16</td></tr>
+      </tbody>
+    </table></div>
+    <p class="docs-note">取消请求按上游已报告的用量结算。参考 <a href="https://developers.openai.com/api/docs/pricing#realtime-and-audio-generation-models">OpenAI 价格</a>。</p>
+  </div>
+</div>
+</section>
+<section class="docs-guide-section" id="supplement" data-guide-builder="key">
+<h2>补充介绍</h2>
+<h3 class="docs-step" id="cache-usage">缓存</h3>
+<p>缓存用量按上游返回；大于 0 表示命中，字段缺失表示上游未报告。同一会话保留完整历史及稳定的系统提示、工具定义。</p>
+<div class="docs-tablewrap"><table class="docs-params"><thead><tr><th>接口</th><th>缓存 Token 字段</th></tr></thead><tbody>
+<tr><td>Chat Completions</td><td><code>usage.prompt_tokens_details.cached_tokens</code></td></tr>
+<tr><td>Responses</td><td><code>usage.input_tokens_details.cached_tokens</code></td></tr>
+<tr><td>Messages</td><td><code>usage.cache_read_input_tokens</code>（读取）<br><code>usage.cache_creation_input_tokens</code>（写入）</td></tr>
+</tbody></table></div>
+<p>Embedding / Rerank 的结果缓存查看 <code>Cache-Status</code> 响应头：<code>hit</code> 命中，<code>fwd=miss</code> 未命中，<code>collapsed</code> 合并相同在途请求，<code>fwd=bypass</code> 跳过缓存。结果复用仍按完整输入 Token 计费。</p>
+<h3 class="docs-step" id="streaming">流式</h3>
+<p>请求加 <code>"stream": true</code>。Chat Completions 如需用量，同时加 <code>"stream_options": {"include_usage": true}</code>。</p>
+<p>思考增量：Chat Completions 读取 <code>delta.reasoning_content</code>，Messages 读取 <code>thinking_delta</code>，Responses 读取 <code>response.reasoning_summary_text.delta</code>。仅显示上游实际返回的内容。</p>
+<p>流式用量：Responses 读取 <code>response.completed</code> 中的 <code>response.usage</code>；Messages 合并 <code>message_start.message.usage</code> 与 <code>message_delta.usage</code>。</p>
+
+<h3 class="docs-step" id="internal-tools">内部工具</h3>
+<p>聊天可按需调用联网搜索和生图。支持图片输入的模型可随消息直接提交图片，其他模型可使用识图工具。</p>
+<p>工具过程通过独立的 <code>event: aerisun.tool</code> 返回；非流式查看 <code>aerisun_tools</code>。网页聊天会显示工具进度和结果。</p>
+<p>独立调用：<a href="#vision">生图、识图、联网命令</a>；<code>GET /v1/tools</code> 查看定义。MCP 地址：<code>https://aerisun.top/sub2api/v1/tools/mcp</code>，使用本站密钥 Bearer 认证。</p>
+<p>每次搜索均实时检索，不缓存搜索结果。</p>
+<h3 class="docs-step">思考强度与 Fast</h3>
+<p>用 <code>reasoning_effort</code> 设置思考强度。Claude Code / VS Code 可在模型菜单调整。</p>
+<p>Claude 默认 Low；支持 Medium、High、XHigh、Max、Auto。Sonnet 支持关闭思考；显式 <code>thinking.budget_tokens</code> 优先。</p>
+<p>客户端工具使用 <code>tools</code>、<code>tool_choice</code>；保留工具结果后继续对话。</p>
+<p id="codex-fast">Codex Fast：请求加 <code>"service_tier": "fast"</code>，费用为标准模式的 2 倍；与思考强度分别设置。</p>
+
+</section>
+
+
+
+</main>
+  </div>
+  <div class="docs-toast" id="copy-toast" role="status" aria-live="polite"></div>
+</body>
+</html>

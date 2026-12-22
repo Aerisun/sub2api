@@ -1332,7 +1332,7 @@ func normalizeOpenAIOAuthResponsesCompatibilityBody(body []byte) ([]byte, bool, 
 }
 
 func normalizeGPT6ResponsesSampling(body []byte, model string) ([]byte, bool, error) {
-	if (!openai.IsGPT6SolOrLunaModelSpelling(model) && !openai.IsGPT61SolModelSpelling(model)) || gjson.GetBytes(body, "reasoning.effort").String() == "none" {
+	if (!openai.IsGPT6SolOrLunaModelSpelling(model) && !isOpenAIGPT61SolModel(model) && !isOpenAIGPT61TerraModel(model)) || gjson.GetBytes(body, "reasoning.effort").String() == "none" {
 		return body, false, nil
 	}
 	out := body
@@ -2330,7 +2330,11 @@ func openAIJSONValueMayContainImageInput(value gjson.Result) bool {
 		return found
 	}
 	if value.IsObject() {
-		if strings.TrimSpace(value.Get("type").String()) == "input_image" || value.Get("image_url").Exists() {
+		switch strings.TrimSpace(value.Get("type").String()) {
+		case "image", "image_url", "input_image":
+			return true
+		}
+		if value.Get("image_url").Exists() {
 			return true
 		}
 		return openAIJSONValueMayContainImageInput(value.Get("content"))
@@ -2568,7 +2572,8 @@ func normalizeOpenAIReasoningEffort(raw string) string {
 }
 
 func normalizeOpenAIReasoningEffortForModel(raw, model string) string {
-	if strings.EqualFold(strings.TrimSpace(raw), "none") && openai.IsGPT6SolOrLunaModelSpelling(model) {
+	if strings.EqualFold(strings.TrimSpace(raw), "none") &&
+		(openai.IsGPT6SolOrLunaModelSpelling(model) || isNvidiaPortableThinkingModel(model)) {
 		return "none"
 	}
 	if strings.EqualFold(strings.TrimSpace(raw), "max") && supportsOpenAIReasoningEffortMax(model) {
@@ -2593,6 +2598,8 @@ func supportsOpenAIReasoningEffortMax(model string) bool {
 	case strings.HasPrefix(normalized, "glm-"):
 		return true
 	case strings.HasPrefix(normalized, "kimi-"), strings.HasPrefix(normalized, "moonshot-"):
+		return true
+	case isNvidiaPortableThinkingModel(model):
 		return true
 	case normalized == "k3" || strings.HasPrefix(normalized, "k3-"):
 		return true

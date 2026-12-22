@@ -698,6 +698,29 @@ func (s *HTTPUpstreamSuite) TestOpenAIProfileHTTP2DisabledUsesHTTP1Transport() {
 	require.Equal(s.T(), upstreamProtocolModeOpenAIH1, entry.protocolMode)
 }
 
+func (s *HTTPUpstreamSuite) TestExplicitOpenAIHTTP1RetryLeavesHTTP2Available() {
+	s.cfg.Gateway = config.GatewayConfig{
+		ResponseHeaderTimeout:       600,
+		OpenAIResponseHeaderTimeout: 90,
+		OpenAIHTTP2: config.GatewayOpenAIHTTP2Config{
+			Enabled: true, AllowProxyFallbackToHTTP1: true,
+		},
+	}
+	svc := s.newService()
+	proxyURL := "http://proxy.local:8080"
+	retry, err := svc.getClientEntry(proxyURL, 1, 1, service.HTTPUpstreamProfileOpenAIHTTP1, false, false)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), upstreamProtocolModeOpenAIH1Fallback, retry.protocolMode)
+	transport := retry.client.Transport.(*http.Transport)
+	require.False(s.T(), transport.ForceAttemptHTTP2)
+	require.NotNil(s.T(), transport.TLSNextProto)
+	require.Equal(s.T(), 90*time.Second, transport.ResponseHeaderTimeout)
+
+	normal, err := svc.getClientEntry(proxyURL, 1, 1, service.HTTPUpstreamProfileOpenAI, false, false)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), upstreamProtocolModeOpenAIH2, normal.protocolMode)
+}
+
 func (s *HTTPUpstreamSuite) TestOpenAIHeaderTimeoutChangeRebuildsClient() {
 	s.cfg.Gateway = config.GatewayConfig{
 		OpenAIHTTP2: config.GatewayOpenAIHTTP2Config{Enabled: true},

@@ -84,6 +84,7 @@ export default defineConfig(({ mode }) => {
   const devPort = Number(env.VITE_DEV_PORT || 3000)
 
   return {
+    base: env.VITE_APP_BASE_PATH || '/',
     plugins: [
       vue(),
       checker({
@@ -142,6 +143,12 @@ export default defineConfig(({ mode }) => {
             // Stripe 仅在支付流程中按需加载，避免进入首页公共依赖。
             if (id.includes('/@stripe/stripe-js/')) {
               return 'vendor-stripe'
+            }
+
+            // The SDK boots external payment scripts on import. Keep it out
+            // of vendor-misc, which every console page downloads eagerly.
+            if (id.includes('/@airwallex/')) {
+              return 'vendor-airwallex'
             }
 
             // 其他小型第三方库合并

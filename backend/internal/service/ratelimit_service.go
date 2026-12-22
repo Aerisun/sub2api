@@ -1019,6 +1019,9 @@ func (s *RateLimitService) handle403(ctx context.Context, account *Account, upst
 	if account.Platform == PlatformAntigravity {
 		return s.handleAntigravity403(ctx, account, upstreamMsg, responseBody)
 	}
+	if isCNProviderRequestPrechargeError(account, http.StatusForbidden, responseBody) {
+		return false
+	}
 	// Kimi reports its transient per-account concurrency/business limit as a 403.
 	// Keep the normal 403 failover signal (true), but never feed this exact message
 	// into the escalating 403 counter that can permanently mark the account error.
@@ -1405,6 +1408,11 @@ func (s *RateLimitService) apply429FallbackRateLimit(ctx context.Context, accoun
 }
 
 func (s *RateLimitService) get429FallbackCooldown(ctx context.Context, account *Account) (time.Duration, bool) {
+	// Subscription gateways may prefer returning a clear limit to retrying
+	// inside a long request. Use a short account-wide circuit breaker instead.
+	if openAIOAuth429RetriesDisabled(account) {
+		return 30 * time.Second, true
+	}
 	if s.settingService != nil {
 		settings, err := s.settingService.GetRateLimit429CooldownSettings(ctx)
 		if err == nil && settings != nil {

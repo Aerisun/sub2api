@@ -179,11 +179,9 @@ func TestResponsesStreamingFromNativeAnthropic_NormalizesTerminalUsage(t *testin
 				require.Equal(t, tt.wantOutput, completed.Response.Usage.OutputTokens)
 				require.Equal(t, completed.Response.Usage.InputTokens+tt.wantOutput, completed.Response.Usage.TotalTokens)
 				require.Equal(t, tt.wantCacheCreation, completed.Response.Usage.CacheCreationInputTokens)
-				if tt.wantCached == 0 {
-					require.Nil(t, completed.Response.Usage.InputTokensDetails)
-				} else {
-					require.Equal(t, tt.wantCached, completed.Response.Usage.InputTokensDetails.CachedTokens)
-				}
+				// The Responses bridge reports explicit zero reads on a cold write.
+				require.NotNil(t, completed.Response.Usage.InputTokensDetails)
+				require.Equal(t, tt.wantCached, completed.Response.Usage.InputTokensDetails.CachedTokens)
 			})
 		}
 	}

@@ -1,0 +1,24 @@
+services:
+  vision-monitor:
+    image: aerisun/sub2api-nvidia-runtime:py312
+    restart: unless-stopped
+    user: "${VISION_UID:-1034}:${VISION_GID:-1034}"
+    network_mode: service:egress
+    depends_on:
+      egress:
+        condition: service_healthy
+        restart: true
+      nvidia-pool:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+    command: [python, -m, internal_tools.vision_monitor, --watch]
+    volumes:
+      - ../image_hub:/app/image_hub:ro
+      - ../internal_tools:/app/internal_tools:ro
+      - ../inference:/app/inference:ro
+      - ../nvidia_pool/fixtures:/app/nvidia_pool/fixtures:ro
+      - ../secrets/nvidia/internal_key.txt:/app/secrets/nvidia/internal_key.txt:ro
+      - ../deployment/private/recovery/state/tools:/app/data

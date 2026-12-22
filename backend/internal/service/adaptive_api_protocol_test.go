@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -221,6 +222,70 @@ func TestAdaptiveProtocolRoutesDeepSeekResponsesToNativeResponses(t *testing.T) 
 	require.False(t, gjson.GetBytes(upstream.lastBody, "previous_response_id").Exists())
 	require.Equal(t, int64(32), gjson.GetBytes(upstream.lastBody, "max_output_tokens").Int())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "instructions").Exists())
+}
+
+func TestAdaptiveDeepSeekResponsesReportsChatPrefixCacheUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	body := []byte(`{"model":"deepseek-v4.1-flash-1017","instructions":"stable instructions","input":"hello","prompt_cache_key":"session","reasoning":{"effort":"none"},"store":false}`)
+	account := adaptiveProtocolTestAccount(PlatformDeepseek, map[string]any{
+		APIProtocolChatCompletions: "http://chat.example",
+		APIProtocolResponses:       "http://responses.example",
+	})
+	account.Extra = map[string]any{deepSeekChatPrefixCacheExtraKey: true}
+	account.Credentials["model_mapping"] = map[string]any{"deepseek-v4.1-flash-1017": "deepseek-v4.1-flash"}
+	upstream := &httpUpstreamRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(bytes.NewReader([]byte(
+			`{"id":"chatcmpl_cache","model":"deepseek-v4.1-flash","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2048,"completion_tokens":1,"prompt_cache_hit_tokens":1792}}`,
+		))),
+	}}
+	svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+	c := adaptiveProtocolTestContext("/v1/responses", body)
+
+	result, err := svc.Forward(context.Background(), c, account, body)
+	require.NoError(t, err)
+	require.Equal(t, "http://chat.example/v1/chat/completions", upstream.lastReq.URL.String())
+	require.Equal(t, "/v1/chat/completions", GetActualOpenAIUpstreamEndpoint(c))
+	require.Equal(t, "deepseek-v4.1-flash", gjson.GetBytes(upstream.lastBody, "model").String())
+	require.Equal(t, "stable instructions", gjson.GetBytes(upstream.lastBody, "messages.0.content").String())
+	require.Equal(t, "session", gjson.GetBytes(upstream.lastBody, "prompt_cache_key").String())
+	require.Equal(t, "disabled", gjson.GetBytes(upstream.lastBody, "thinking.type").String())
+	require.Equal(t, 1792, result.Usage.CacheReadInputTokens)
+}
+
+func TestAdaptiveDeepSeekPrefixCachePreservesNativeResponses(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name, path, request string
+		enabled             bool
+	}{
+		{"default", "/v1/responses", `"input":"hello","prompt_cache_key":"session"`, false},
+		{"no cache key", "/v1/responses", `"input":"hello"`, true},
+		{"legacy compact", "/v1/responses/compact", `"input":"hello","prompt_cache_key":"session"`, true},
+		{"compaction trigger", "/v1/responses", `"input":[{"type":"compaction_trigger"}],"prompt_cache_key":"session"`, true},
+		{"compacted context", "/v1/responses", `"input":[{"type":"compaction","encrypted_content":"opaque"}],"prompt_cache_key":"session"`, true},
+		{"native reasoning replay", "/v1/responses", `"input":[{"type":"reasoning","encrypted_content":"opaque"}],"prompt_cache_key":"session"`, true},
+		{"state reference", "/v1/responses", `"input":"hello","previous_response_id":"resp_old","prompt_cache_key":"session"`, true},
+		{"server search", "/v1/responses", `"input":"hello","tools":[{"type":"web_search"}],"prompt_cache_key":"session"`, true},
+		{"vision", "/v1/responses", `"input":[{"type":"message","role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AQID"}]}],"prompt_cache_key":"session"`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"deepseek-v4.1-flash-1017",` + tc.request + `}`)
+			account := adaptiveProtocolTestAccount(PlatformDeepseek, map[string]any{
+				APIProtocolChatCompletions: "http://chat.example",
+				APIProtocolResponses:       "http://responses.example",
+			})
+			account.Extra = map[string]any{deepSeekChatPrefixCacheExtraKey: tc.enabled}
+			upstream := &httpUpstreamRecorder{err: errors.New("stop after capture")}
+			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+
+			_, err := svc.Forward(context.Background(), adaptiveProtocolTestContext(tc.path, body), account, body)
+			require.Error(t, err)
+			require.NotNil(t, upstream.lastReq)
+			require.Equal(t, "responses.example", upstream.lastReq.URL.Host)
+		})
+	}
 }
 
 func TestFixedCNChatProtocolOverridesStaleResponsesMode(t *testing.T) {

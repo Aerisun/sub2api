@@ -1,10 +1,56 @@
 package service
 
 import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
 	"strings"
 
 	"github.com/tidwall/gjson"
 )
+
+// readCompletedResponsesSSE stops a buffered Responses request when the provider
+// has sent a complete success frame with final usage. Some proxies leave the
+// HTTP body open after that frame. Keep the preceding events for existing
+// output reconstruction and let failure/incomplete streams follow normal EOF.
+func readCompletedResponsesSSE(reader io.Reader, maxBytes int64) ([]byte, error) {
+	if reader == nil {
+		return nil, errors.New("response body is nil")
+	}
+	source := bufio.NewReader(io.LimitReader(reader, maxBytes+1))
+	var body bytes.Buffer
+	var parser openAICompatSSEFrameParser
+	lineStart := 0
+	for {
+		part, err := source.ReadSlice('\n')
+		body.Write(part)
+		if int64(body.Len()) > maxBytes {
+			return nil, fmt.Errorf("%w: limit=%d", ErrUpstreamResponseBodyTooLarge, maxBytes)
+		}
+		switch err {
+		case bufio.ErrBufferFull:
+			continue
+		case io.EOF:
+			return body.Bytes(), nil
+		case nil:
+		default:
+			return nil, err
+		}
+		line := bytes.TrimRight(body.Bytes()[lineStart:], "\r\n")
+		lineStart = body.Len()
+		if frame, ok := parser.AddLine(string(line)); ok && frame.Data != "[DONE]" {
+			data := []byte(frame.Data)
+			kind := effectiveOpenAISSEEventType(data, frame.EventType)
+			if (kind == "response.completed" || kind == "response.done") && gjson.ValidBytes(data) &&
+				gjson.GetBytes(data, "response.status").String() == "completed" &&
+				gjson.GetBytes(data, "response.usage").IsObject() {
+				return body.Bytes(), nil
+			}
+		}
+	}
+}
 
 type openAISSEDataAccumulator struct {
 	lines []string

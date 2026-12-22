@@ -173,3 +173,12 @@ func TestGPT6SolLunaCompatCacheIdentity(t *testing.T) {
 		require.False(t, shouldAutoInjectPromptCacheKeyForCompat(model), model)
 	}
 }
+
+func TestCompatPromptCacheTracksCodexCatalog(t *testing.T) {
+	for slug := range codexModelMap {
+		require.True(t, shouldAutoInjectPromptCacheKeyForCompat("openai/"+strings.ToUpper(slug)), slug)
+	}
+	for _, slug := range []string{"gpt-6.3-astra-preview", "gpt-6.2-sol-unrelated", "gpt-realtime-2", "gpt-image-2", "qwen3.8-flash", "claude-sonnet-5-5"} {
+		require.False(t, shouldAutoInjectPromptCacheKeyForCompat(slug), slug)
+	}
+}
