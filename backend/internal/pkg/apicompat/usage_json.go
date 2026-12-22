@@ -1,6 +1,29 @@
 package apicompat
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/tidwall/gjson"
+)
+
+// DeepSeek-compatible responses can report cache hits at the usage root.
+// Normalize this field for both the Responses and Messages converters.
+func (u *ChatUsage) UnmarshalJSON(data []byte) error {
+	type usageAlias ChatUsage
+	if err := json.Unmarshal(data, (*usageAlias)(u)); err != nil {
+		return err
+	}
+	if gjson.GetBytes(data, "prompt_tokens_details.cached_tokens").Exists() {
+		return nil
+	}
+	if hits := gjson.GetBytes(data, "prompt_cache_hit_tokens"); hits.Exists() {
+		if u.PromptTokensDetails == nil {
+			u.PromptTokensDetails = &ChatTokenDetails{}
+		}
+		u.PromptTokensDetails.CachedTokens = max(int(hits.Int()), 0)
+	}
+	return nil
+}
 
 // ChatTokenDetails is shared with completion details, which must not acquire
 // an input-only cached_tokens field. Keep an explicit zero on the prompt side

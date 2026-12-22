@@ -52,3 +52,23 @@ func TestCacheUsageKeepsUnreportedBreakdownAbsent(t *testing.T) {
 	require.Zero(t, gjson.GetBytes(encoded, "prompt_tokens_details.cached_tokens").Int())
 	require.False(t, gjson.GetBytes(encoded, "completion_tokens_details.cached_tokens").Exists())
 }
+
+func TestDeepSeekCacheHitsReachResponsesAndMessages(t *testing.T) {
+	for _, tc := range []struct {
+		usage string
+		hits  int
+	}{
+		{`{"prompt_tokens":110,"completion_tokens":3,"prompt_cache_hit_tokens":96}`, 96},
+		{`{"prompt_tokens":110,"completion_tokens":3,"prompt_tokens_details":{},"prompt_cache_hit_tokens":96}`, 96},
+		{`{"prompt_tokens":110,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":0},"prompt_cache_hit_tokens":96}`, 0},
+	} {
+		var usage ChatUsage
+		require.NoError(t, json.Unmarshal([]byte(tc.usage), &usage))
+		responses := ChatUsageToResponsesUsage(&usage)
+		require.Equal(t, 110, responses.InputTokens)
+		require.Equal(t, tc.hits, responses.InputTokensDetails.CachedTokens)
+		messages := chatUsageToAnthropicUsage(&usage)
+		require.Equal(t, 110-tc.hits, messages.InputTokens)
+		require.Equal(t, tc.hits, messages.CacheReadInputTokens)
+	}
+}
