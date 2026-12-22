@@ -82,7 +82,7 @@ func (s *ChannelMonitorService) runCacheChecks(ctx context.Context, settings *Se
 			if s.probeRuntime(ctx).ActiveProbesAllowed() {
 				s.checkDueCaches(ctx, repo, settings.GetFrontendURL(ctx))
 			}
-			timer.Reset(3 * time.Minute)
+			timer.Reset(70 * time.Second)
 		}
 	}
 }
@@ -93,13 +93,14 @@ func (s *ChannelMonitorService) checkDueCaches(ctx context.Context, repo Monitor
 		slog.Warn("channel_monitor: list cache targets", "error", err)
 		return
 	}
-	// Keep a given model's three conversations sequential, with bounded global work.
+	// Each conversation costs two requests. Run at most one client per model
+	// per sweep to leave headroom on relays with a four-per-minute limit.
 	var workers sync.WaitGroup
 	slots := make(chan struct{}, 3)
 	defer workers.Wait()
 	for _, m := range monitors {
 		clients := cacheProbeClients(m, site)
-		if len(clients) == 0 {
+		if len(clients) == 0 || (m.LastCheckedAt != nil && time.Since(*m.LastCheckedAt) < time.Minute) {
 			continue
 		}
 		select {
@@ -137,6 +138,7 @@ func (s *ChannelMonitorService) checkDueCaches(ctx context.Context, repo Monitor
 				if err := repo.SaveCacheCheck(ctx, m.ID, client, check, monitorCacheInterval); err != nil {
 					slog.Warn("channel_monitor: save cache check", "monitor_id", m.ID, "error", err)
 				}
+				return
 			}
 		}()
 	}

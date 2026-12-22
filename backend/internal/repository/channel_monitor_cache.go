@@ -30,7 +30,11 @@ func (r *channelMonitorRepository) ClaimCacheCheck(ctx context.Context, id int64
 func (r *channelMonitorRepository) SaveCacheCheck(ctx context.Context, id int64, client string, c service.MonitorCacheCheck, interval time.Duration) error {
 	_, err := r.db.ExecContext(ctx, `
  UPDATE channel_monitor_cache_checks SET status=$4, read_tokens=$5, reason=$6, checked_at=now(),
- next_check_at=now()+$7*interval '1 second'
+ next_check_at=now()+CASE
+   WHEN $4<>'hit' AND (checked_at IS NULL OR checked_at < now()-interval '1 hour')
+     THEN interval '5 minutes'
+   ELSE $7*interval '1 second'
+ END
  WHERE monitor_id=$1 AND client=$2 AND route=$3`, id, client, c.Route, c.Status, c.ReadTokens, c.Reason, interval.Seconds())
 	return err
 }
