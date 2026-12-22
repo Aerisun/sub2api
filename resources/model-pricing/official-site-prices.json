@@ -9,9 +9,12 @@
       "status": "site_standard",
       "note": "本站定价，沿用被替换模型的费率。",
       "pricing": {
-        "input_price": "1",
-        "output_price": "2.7",
-        "cache_read_price": "0.1"
+        "platform": "openai",
+        "models": ["nemotron-3.5-super-vl"],
+        "billing_mode": "token",
+        "input_price": 0.000001,
+        "output_price": 0.0000027,
+        "cache_read_price": 0.0000001
       }
     },
     "gpt-realtime-2.1": {
