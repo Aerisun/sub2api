@@ -77,6 +77,58 @@ func TestForwardAsAnthropic_StreamingResponseFailed_ReturnsError(t *testing.T) {
 	require.Contains(t, err.Error(), "upstream response failed")
 }
 
+func TestForwardAsAnthropic_ContextLimitTriggersClaudeCompaction(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const limit = "Your input exceeds the context window of this model."
+	const created = `data: {"type":"response.created","response":{"id":"resp_context","model":"gpt-5.4","status":"in_progress"}}` + "\n\n"
+	const delta = `data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"partial"}` + "\n\n"
+	failed := buildResponsesFailedSSEStream("invalid_request_error", limit)
+	for _, tc := range []struct {
+		name        string
+		stream      bool
+		upstream    int
+		contentType string
+		payload     string
+		wantStatus  int
+	}{
+		{"wrapped HTTP error", true, http.StatusBadGateway, "application/json",
+			`{"error":{"code":"context_length_exceeded","message":"provider request rejected"}}`, http.StatusBadRequest},
+		{"buffered SSE error", false, http.StatusOK, "text/event-stream", failed, http.StatusBadRequest},
+		{"SSE error before output", true, http.StatusOK, "text/event-stream", failed, http.StatusBadRequest},
+		{"SSE error after metadata", true, http.StatusOK, "text/event-stream", created + failed, http.StatusBadRequest},
+		{"SSE error after output", true, http.StatusOK, "text/event-stream", created + delta + failed, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(fmt.Sprintf(`{"model":"gpt-5.4","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":%t}`, tc.stream))
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			upstream := &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: tc.upstream,
+				Header:     http.Header{"Content-Type": []string{tc.contentType}},
+				Body:       io.NopCloser(strings.NewReader(tc.payload)),
+			}}
+			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+
+			_, err := svc.ForwardAsAnthropic(context.Background(), c, rawChatCompletionsTestAccount(), body, "", "")
+
+			require.Error(t, err)
+			var failover *UpstreamFailoverError
+			require.NotErrorAs(t, err, &failover)
+			require.Equal(t, tc.wantStatus, rec.Code)
+			require.Contains(t, rec.Body.String(), `"type":"invalid_request_error"`)
+			require.Contains(t, rec.Body.String(), `"message":"prompt is too long:`)
+			if tc.wantStatus == http.StatusOK {
+				require.Contains(t, rec.Body.String(), "event: error")
+				require.Contains(t, rec.Body.String(), `"text":"partial"`)
+			} else {
+				require.NotContains(t, rec.Body.String(), "event: message_start")
+			}
+		})
+	}
+}
+
 func TestForwardAsAnthropic_StreamingBareErrorAfterOutputIsVisible(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

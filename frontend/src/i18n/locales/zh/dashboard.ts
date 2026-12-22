@@ -174,7 +174,7 @@ export default {
       copied: '已复制',
       note: '这些环境变量将在当前终端会话中生效。如需永久配置，请将其添加到 ~/.bashrc、~/.zshrc 或相应的配置文件中。',
       claudeSettingsHint: '用户级持久配置。此文件包含 API 密钥，请勿提交到项目仓库。',
-      claudeDiscoverySettingsHint: '合并到 Claude 用户配置，替换旧的 modelPicker 和 availableModels。命令行和扩展重启后会根据当前密钥自动发现模型。',
+      claudeDiscoverySettingsHint: '合并到 Claude 用户配置，替换旧的 modelPicker 和 availableModels。若用过本站旧模板，请移除其中的 CLAUDE_CODE_MAX_CONTEXT_TOKENS 和 autoCompactWindow。重启后按当前密钥自动发现模型。',
       noGroupTitle: '请先分配分组',
       noGroupDescription:
         '此 API 密钥尚未分配分组，请先在密钥列表中点击分组列进行分配，然后才能查看使用配置。',

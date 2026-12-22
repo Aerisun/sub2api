@@ -199,6 +199,9 @@ func isOpenAIContextWindowError(upstreamMsg string, upstreamBody []byte) bool {
 		if lower == "" {
 			return false
 		}
+		if strings.HasPrefix(lower, "prompt is too long") {
+			return true
+		}
 		if strings.Contains(lower, "context_too_large") || strings.Contains(lower, "context_length_exceeded") {
 			return true
 		}

@@ -22,7 +22,6 @@
     const bashString = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
     const powershellString = value => "'" + value.replace(/'/g, "''") + "'";
     const jsonString = value => JSON.stringify(value);
-    const defaultGatewayContext = 200000;
     const hasEffort = model => /^(claude-|gpt-6|gpt-5\.6|kimi-k3|deepseek-v4\.1-flash|nemotron-)/i.test(model);
     function authToken() {
       try { return localStorage.getItem('auth_token'); } catch { return null; }
@@ -117,22 +116,11 @@
       const effort = model.startsWith('gpt-6') || model.startsWith('gpt-5.6')
         ? (selectedEffort && selectedEffort !== 'auto' ? selectedEffort : 'medium') : selectedEffort;
       const texts = content.split(/\r?\n/).filter(line => line.trim());
-      const isClaudeConfig = section.id === 'claude' || section.id === 'vscode';
-      let gatewayContext = defaultGatewayContext;
-      if (isClaudeConfig && selectedKey) {
-        const eligible = [...document.querySelectorAll('[data-model-kind="chat"][data-excluded="false"]')];
-        const limits = eligible.map(button => Number(button.dataset.modelContext) || defaultGatewayContext);
-        if (limits.length) gatewayContext = Math.min(...limits);
-      }
       for (const [code, template] of templates) {
         const windows = code.closest('[data-command-panel]')?.dataset.commandPanel === 'windows';
         const quote = windows ? powershellString : bashString;
         let result = template.replace(/'(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)'/g, () => quote(key))
           .replace(/"(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)"/g, () => jsonString(key));
-        if (isClaudeConfig) {
-          result = result.replace(/("CLAUDE_CODE_MAX_CONTEXT_TOKENS"\s*(?::|,\s*"value"\s*:)\s*)"\d+"/,
-            (_, setting) => setting + jsonString(String(gatewayContext)));
-        }
         if (section.id === 'direct') {
           if (windows) {
             result = result.replace(/model = '[^']*'/, () => 'model = ' + quote(model))

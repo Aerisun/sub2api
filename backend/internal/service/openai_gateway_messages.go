@@ -512,7 +512,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			return nil, foErr
 		}
 		// Non-failover error: return Anthropic-formatted error to client
-		return s.handleAnthropicErrorResponse(resp, c, account, billingModel)
+		return s.handleAnthropicErrorResponse(resp, c, account, respBody, billingModel)
 	}
 	if account.Platform == PlatformGrok && account.Type == AccountTypeOAuth && !account.IsShadow() {
 		s.updateGrokUsageFromResponse(withGrokTeamRateLimitModel(ctx, upstreamModel), account, resp.Header, resp.StatusCode)
@@ -596,9 +596,31 @@ func (s *OpenAIGatewayService) handleAnthropicErrorResponse(
 	resp *http.Response,
 	c *gin.Context,
 	account *Account,
+	upstreamBody []byte,
 	requestedModel ...string,
 ) (*OpenAIForwardResult, error) {
+	if isOpenAIContextWindowError("", upstreamBody) {
+		if hit, _, _ := detectOpenAICyberPolicy(upstreamBody); !hit {
+			body := s.redactAgentIdentitySensitiveBody(c.Request.Context(), account, upstreamBody)
+			message := sanitizeUpstreamErrorMessage(extractUpstreamErrorMessage(body))
+			setOpsUpstreamError(c, resp.StatusCode, message, "")
+			MarkResponseCommitted(c)
+			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", anthropicContextWindowMessage(message))
+			return nil, fmt.Errorf("upstream context window exceeded: %s", message)
+		}
+	}
 	return s.handleCompatErrorResponse(resp, c, account, writeAnthropicError, requestedModel...)
+}
+
+func anthropicContextWindowMessage(message string) string {
+	const limitMessage = "prompt is too long"
+	if message == "" {
+		return limitMessage
+	}
+	if strings.HasPrefix(strings.ToLower(message), limitMessage) {
+		return message
+	}
+	return limitMessage + ": " + message
 }
 
 // handleAnthropicBufferedStreamingResponse reads all Responses SSE events from
@@ -672,6 +694,11 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 			MarkResponseCommitted(c)
 			writeAnthropicError(c, status, errType, errMsg)
 			return nil, fmt.Errorf("upstream response failed (passthrough): %s", errMsg)
+		}
+		if isOpenAIContextWindowError(message, payload) {
+			MarkResponseCommitted(c)
+			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", anthropicContextWindowMessage(message))
+			return nil, fmt.Errorf("upstream context window exceeded: %s", message)
 		}
 		writeAnthropicError(c, http.StatusBadGateway, "api_error", message)
 		return nil, fmt.Errorf("upstream response failed: %s", message)
@@ -969,7 +996,8 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	var firstTokenMs *int
 	firstChunk := true
 	clientDisconnected := false
-	clientOutputStarted := false
+	clientOutputStarted := c.Writer.Written()
+	var pendingStart []apicompat.AnthropicStreamEvent
 	var streamFailoverErr error
 	var streamNonFailoverErr error
 	terminalEventType := ""
@@ -1100,6 +1128,10 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 				}
 				message = s.recordOpenAIStreamUpstreamError(c, account, false, requestID, "http_error", payloadBytes, message)
 				errStatus, errType, errMsg := http.StatusBadGateway, "api_error", message
+				if isOpenAIContextWindowError(message, payloadBytes) {
+					errStatus, errType, errMsg = http.StatusBadRequest, "invalid_request_error", anthropicContextWindowMessage(message)
+					MarkResponseCommitted(c)
+				}
 				// 统一走语义状态推断 + body 归一化（与 /v1/responses 路径一致），
 				// 使按错误码配置的透传规则可命中。
 				if status, et, em, matched := applyOpenAIStreamFailedErrorPassthroughRule(
@@ -1129,6 +1161,16 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 
 		// Convert to Anthropic events
 		events := apicompat.ResponsesEventToAnthropicEvents(&event, state)
+		// A response.created event alone does not mean the upstream accepted the
+		// prompt. Keep the HTTP status available until there is model output.
+		if !clientOutputStarted && len(events) == 1 && events[0].Type == "message_start" {
+			pendingStart = events
+			return isTerminalEvent
+		}
+		if len(events) > 0 && len(pendingStart) > 0 {
+			events = append(pendingStart, events...)
+			pendingStart = nil
+		}
 		if !clientDisconnected {
 			for _, evt := range events {
 				sse, err := apicompat.ResponsesAnthropicEventToSSE(evt)
@@ -1165,7 +1207,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			return resultWithUsage(), streamNonFailoverErr
 		}
 		if finalEvents := apicompat.FinalizeResponsesAnthropicStream(state); len(finalEvents) > 0 && !clientDisconnected {
-			for _, evt := range finalEvents {
+			for _, evt := range append(pendingStart, finalEvents...) {
 				sse, err := apicompat.ResponsesAnthropicEventToSSE(evt)
 				if err != nil {
 					continue
@@ -1198,6 +1240,9 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 		}
 	}
 	missingTerminalErr := func() (*OpenAIForwardResult, error) {
+		if errors.Is(c.Request.Context().Err(), context.Canceled) {
+			clientDisconnected = true
+		}
 		result := resultWithUsage()
 		if clientDisconnected {
 			return result, fmt.Errorf("stream usage incomplete: missing terminal event")
@@ -1342,7 +1387,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			return resultWithUsage(), fmt.Errorf("stream data interval timeout")
 
 		case <-keepaliveCh:
-			if clientDisconnected {
+			if clientDisconnected || !clientOutputStarted {
 				continue
 			}
 			if time.Since(lastDataAt) < keepaliveInterval {

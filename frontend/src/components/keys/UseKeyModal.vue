@@ -299,20 +299,16 @@ interface FileConfig {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
-function groupAllowsModel(id: string) {
-  const group = props.modelAllowlist
-  return !group?.enabled || group.models.some(value => {
-    const rule = value.toLowerCase()
-    return rule.endsWith('*') ? id.startsWith(rule.slice(0, -1)) : id === rule
-  })
-}
-
 const compositeModels = computed(() => {
+  const group = props.modelAllowlist
   const allowed = props.allowedModels?.map(id => id.toLowerCase())
   return Object.fromEntries(Object.entries(aerisunModels).filter(([name]) => {
     const id = name.toLowerCase()
     if (allowed?.length && !allowed.includes(id)) return false
-    return groupAllowsModel(id)
+    return !group?.enabled || group.models.some(value => {
+      const rule = value.toLowerCase()
+      return rule.endsWith('*') ? id.startsWith(rule.slice(0, -1)) : id === rule
+    })
   }))
 })
 const compositeDefaultModel = computed(() => Object.keys(compositeModels.value)[0] || '')
@@ -842,33 +838,16 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
   const groupModels = props.modelAllowlist?.enabled ? props.modelAllowlist.models : undefined
   const publicModels = props.allowedModels?.length ? props.allowedModels : groupModels
   const publicModelID = (model: string) => publicModels?.find(id => id.toLowerCase() === model) ?? model
-  const defaultGatewayContext = 200000
-  const contextModels = (publicModels?.length ? publicModels : Object.keys(models))
-    .map(id => id.toLowerCase())
-    .filter(id => groupAllowsModel(id) && !/^(gpt-image-|gpt-realtime-|image_|web_search$)|embed|rerank/.test(id))
-  const contextWindows = contextModels.map(id => {
-    const entry = models[id]
-    if (!entry || !('limit' in entry)) return defaultGatewayContext
-    return id.startsWith('gpt-') ? Math.min(entry.limit.context, 872000) : entry.limit.context
-  })
-  const gatewayContext = contextWindows.length ? Math.min(...contextWindows) : defaultGatewayContext
   const discoverySetting = { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' }
-  const supportsEffort = (model: string) => {
-    const entry = models[model]
-    return 'reasoning' in entry && entry.reasoning
-  }
   const modelEnvironment = props.platform === 'composite' ? {
     ...discoverySetting,
     CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: '8000',
-    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(gatewayContext),
+    CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: '1',
     ANTHROPIC_MODEL: '',
     ANTHROPIC_DEFAULT_MODEL: '',
     CLAUDE_CODE_SUBAGENT_MODEL: 'inherit',
     CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1',
     ANTHROPIC_CUSTOM_MODEL_OPTION: '',
-    DISABLE_AUTO_COMPACT: '',
-    DISABLE_COMPACT: '',
-    CLAUDE_CODE_AUTO_COMPACT_WINDOW: '',
     ANTHROPIC_CUSTOM_HEADERS: 'X-Sub2API-Model-Catalog: claude-code',
     CLAUDE_CODE_EFFORT_LEVEL: '',
     NO_PROXY: `${new URL(baseUrl).hostname},localhost,127.0.0.1,::1`,
@@ -905,12 +884,10 @@ $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
     $schema: 'https://json.schemastore.org/claude-code-settings.json',
     env: environment,
     ...(props.platform === 'composite' ? {
-      autoCompactEnabled: true,
       availableModels: [aliasPrefix.slice(0, -1)],
-      modelSettings: Object.fromEntries(Object.entries(models).map(([model, entry]) => [aliasPrefix + publicModelID(model), {
-        ...('limit' in entry ? { autoCompactWindow: Math.min(gatewayContext, entry.limit.context) } : {}),
-        ...(supportsEffort(model) ? { effortLevel: 'low', maxEffortLevel: 'max' } : {})
-      }])),
+      modelSettings: Object.fromEntries(Object.entries(models)
+        .filter(([, entry]) => 'reasoning' in entry && entry.reasoning)
+        .map(([model]) => [aliasPrefix + publicModelID(model), { effortLevel: 'low', maxEffortLevel: 'max' }])),
       modelPicker: {
         replaceBuiltInOptions: false,
         options: []

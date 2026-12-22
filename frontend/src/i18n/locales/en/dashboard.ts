@@ -175,7 +175,7 @@ export default {
       copied: 'Copied',
       note: 'These environment variables will be active in the current terminal session. For permanent configuration, add them to ~/.bashrc, ~/.zshrc, or the appropriate configuration file.',
       claudeSettingsHint: 'User-level persistent configuration. Do not commit this file containing your API key to a project repository.',
-      claudeDiscoverySettingsHint: 'Merge into your Claude user settings and replace the old modelPicker and availableModels. Restart the CLI or extension to discover models for this key.',
+      claudeDiscoverySettingsHint: 'Merge into your Claude user settings and replace the old modelPicker and availableModels. Remove any CLAUDE_CODE_MAX_CONTEXT_TOKENS or autoCompactWindow values from the previous site template. Restart to discover models for this key.',
       noGroupTitle: 'Please assign a group first',
       noGroupDescription: 'This API key has not been assigned to a group. Please click the group column in the key list to assign one before viewing the configuration.',
       openai: {

@@ -577,6 +577,15 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		}
 	}
 
+	// These verified model limits fill gaps in provider catalogs. Synced upstream
+	// metadata is applied after this descriptor is built.
+	switch strings.ToLower(codexProviderQualifiedModelID(modelID)) {
+	case "claude-fable-5-2", "claude-haiku-5-5", "claude-sonnet-4-6", "claude-sonnet-5-5",
+		"glm-5.3-flash", "qwen3.8-flash", "qwen3.8-flash-next":
+		descriptor.ContextWindow = 1_000_000
+		descriptor.MaxContextWindow = 1_000_000
+	}
+
 	return descriptor
 }
 

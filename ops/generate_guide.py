@@ -91,9 +91,6 @@ def render_catalog(models, details=None):
             detail = details.get(model.lower(), {})
             display = detail.get('display_name') or model
             attributes = f' data-model-label="{escape(display)}"' if display != model else ''
-            if model in MODEL_LIMITS and kind(model, details) == 'chat':
-                limit = min(MODEL_LIMITS[model][0], 872000) if model.startswith('gpt-') else MODEL_LIMITS[model][0]
-                attributes += f' data-model-context="{limit}"'
             buttons.append(f'<button class="docs-model-id docs-copy btn btn-secondary" type="button" '
                            f'data-model-id="{escape(model)}" data-model-kind="{kind(model, details)}"{attributes} '
                            f'data-copy="{escape(model)}" aria-label="复制 {escape(model)}">{escape(display)}</button>')
