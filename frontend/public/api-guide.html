@@ -10,7 +10,7 @@
   <meta name="description" content="模型 ID、API 调用与客户端配置、Embedding / Rerank、识图 / 生图。">
   <link rel="stylesheet" href="./api-docs.css?v=20261214">
   <script src="./api-docs.js?v=20261214" defer></script>
-  <script src="./api-guide-builder.js?v=20261222.2" defer></script>
+  <script src="./api-guide-builder.js?v=20261222.3" defer></script>
 </head>
 <body>
   <a class="docs-skip" href="#main">跳到正文</a>
@@ -242,9 +242,15 @@ base_url = "https://aerisun.top/sub2api"
 model_catalog_url = "https://aerisun.top/sub2api/backend-api/codex/models"
 wire_api = "responses"
 requires_openai_auth = false
-experimental_bearer_token = "sk-REPLACE_WITH_YOUR_API_KEY"</code></pre>
+experimental_bearer_token = "sk-REPLACE_WITH_YOUR_API_KEY"
+
+[mcp_servers.aerisun_search]
+url = "https://aerisun.top/sub2api/v1/tools/mcp"
+http_headers = { Authorization = "Bearer sk-REPLACE_WITH_YOUR_API_KEY" }
+enabled_tools = ["web_search"]</code></pre>
 </div>
 <p>重新启动 Codex，打开模型菜单选择。新会话使用完全访问和免审批模式。</p>
+<p>配置同时连接 Aerisun 站内搜索。使用 DeepSeek 1017 时，可以请 Codex 用 Aerisun 搜索并列出来源链接。</p>
 </section>
 <section class="docs-guide-section" id="embedding" data-guide-builder="embedding">
 <h2>Embedding / Rerank</h2>

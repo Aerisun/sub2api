@@ -120,7 +120,8 @@
         const windows = code.closest('[data-command-panel]')?.dataset.commandPanel === 'windows';
         const quote = windows ? powershellString : bashString;
         let result = template.replace(/'(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)'/g, () => quote(key))
-          .replace(/"(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)"/g, () => jsonString(key));
+          .replace(/"((?:Bearer )?)(?:你的本站密钥|sk-REPLACE_WITH_YOUR_API_KEY)"/g,
+            (_, prefix) => jsonString(prefix + key));
         if (section.id === 'direct') {
           if (windows) {
             result = result.replace(/model = '[^']*'/, () => 'model = ' + quote(model))

@@ -27,7 +27,7 @@ describe('API guide client configurations', () => {
     const chat = [...document.querySelectorAll<HTMLElement>('[data-model-kind="chat"]')].map(el => el.dataset.modelId)
     expect(chat).toEqual(Object.keys(aerisunModels))
     expect(chat.some(id => id?.startsWith('gemini-'))).toBe(false)
-    expect(chat).toContain('minimax-m3.1-flash')
+    expect(chat).not.toContain('minimax-m3.1-flash')
     expect(chat).not.toContain('qwen3.8-max')
     expect(document.querySelector('[href="#opencode"], [href="#ccswitch"], #opencode, #ccswitch')).toBeNull()
     const search = document.querySelector<HTMLInputElement>('#models-search')!
@@ -41,13 +41,16 @@ describe('API guide client configurations', () => {
     expect(document.getElementById('direct-panel-linux')!.hidden).toBe(true)
   })
 
-  it('enables Codex model discovery without a default model', () => {
+  it('configures Codex model discovery and Aerisun search', () => {
     const config = document.getElementById('codex-code')!.textContent!
     expect(config).toMatch(/\[features\]\s+api_key_model_discovery = true/)
     expect(config).toContain('model_catalog_url = "https://aerisun.top/sub2api/backend-api/codex/models"')
     expect(config).toContain('approval_policy = "never"')
     expect(config).toContain('sandbox_mode = "danger-full-access"')
     expect(config).toContain('web_search = "live"')
+    expect(config).toContain('[mcp_servers.aerisun_search]')
+    expect(config).toContain('url = "https://aerisun.top/sub2api/v1/tools/mcp"')
+    expect(config).toContain('enabled_tools = ["web_search"]')
     expect(config).not.toMatch(/^\s*model\s*=|model_catalog_json/m)
   })
 
@@ -60,8 +63,12 @@ describe('API guide client configurations', () => {
         ANTHROPIC_AUTH_TOKEN: 'sk-REPLACE_WITH_YOUR_API_KEY',
         ANTHROPIC_API_KEY: '',
         CLAUDE_CODE_OAUTH_TOKEN: '',
+        ANTHROPIC_MODEL: '',
+        ANTHROPIC_DEFAULT_MODEL: '',
         ANTHROPIC_CUSTOM_HEADERS: 'X-Sub2API-Model-Catalog: claude-code\nX-Sub2API-GPT-Fast: 1',
         CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1',
+        CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: '8000',
+        CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: '1',
         CLAUDE_CODE_EFFORT_LEVEL: '',
         DISABLE_PROMPT_CACHING: '0',
         CLAUDE_CODE_SUBAGENT_MODEL: 'inherit',
@@ -139,6 +146,7 @@ describe('API guide client configurations', () => {
           name: 'ANTHROPIC_AUTH_TOKEN', value: expectedKey
         })
         expect(codex).toContain('experimental_bearer_token = "' + expectedKey + '"')
+        expect(codex).toContain('http_headers = { Authorization = "Bearer ' + expectedKey + '" }')
         for (const [selector, value] of [
           ['#claude .docs-copy', claude],
           ['#vscode .docs-copy', vscode],
