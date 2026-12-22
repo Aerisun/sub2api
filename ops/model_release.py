@@ -290,11 +290,11 @@ def configure_monitor(item, detail, account, endpoint, site, before, after):
     mode = options.get('api_mode', endpoint if endpoint in ('embeddings', 'rerank', 'responses') else 'chat_completions')
     if mode not in ('chat_completions', 'responses', 'embeddings', 'rerank'):
         raise ValueError(f'Unsupported monitor mode for {name}')
-    interval = options.get('interval_seconds', 3600 if mode in ('embeddings', 'rerank') else 1800)
-    if type(interval) is not int or not 15 <= interval <= 10800:
+    interval = options.get('interval_seconds', 14400)
+    if type(interval) is not int or not 15 <= interval <= 14400:
         raise ValueError(f'Invalid monitor interval for {name}')
-    jitter = options.get('jitter_seconds', min(120, interval // 10, interval - 15))
-    if type(jitter) is not int or not 0 <= jitter <= interval - 15:
+    jitter = options.get('jitter_seconds', 0)
+    if type(jitter) is not int or not 0 <= jitter <= min(3600, interval - 15):
         raise ValueError(f'Invalid monitor jitter for {name}')
     override = options.get('body_override')
     if override is None and account['platform'] == 'openai' and mode == 'chat_completions':

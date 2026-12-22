@@ -155,7 +155,7 @@
 
       <div>
         <label class="input-label">{{ t('admin.channelMonitor.form.intervalSeconds') }} <span class="text-red-500">*</span></label>
-        <input v-model.number="form.interval_seconds" type="number" min="15" max="10800" required class="input" />
+        <input v-model.number="form.interval_seconds" type="number" min="15" max="14400" required class="input" />
         <p class="mt-1 text-xs text-gray-400">{{ t('admin.channelMonitor.form.intervalSecondsHint') }}</p>
       </div>
 
@@ -364,7 +364,7 @@ const usesQuotaMode = computed(() => form.check_mode !== CHECK_MODE_PROBE)
 const usesProbePart = computed(() => form.check_mode !== CHECK_MODE_QUOTA)
 
 // jitter 上限与后端校验一致：interval - jitter 不得低于最小检测间隔 15 秒。
-const maxJitterSeconds = computed<number>(() => Math.max(0, (form.interval_seconds || 0) - 15))
+const maxJitterSeconds = computed<number>(() => Math.min(3600, Math.max(0, (form.interval_seconds || 0) - 15)))
 
 let suppressFormWatchers = false
 

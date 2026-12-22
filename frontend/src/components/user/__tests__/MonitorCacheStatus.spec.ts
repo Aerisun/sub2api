@@ -9,6 +9,14 @@ function render(checks: UserMonitorView['cache_checks'], detail = false, api_mod
   return mount(MonitorCacheStatus, { props: { item: { cache_checks: checks, api_mode } as UserMonitorView, detail } })
 }
 describe('channel monitor cache results', () => {
+  it('distinguishes a failed tool return from a cache miss and old observations', () => {
+    const view = render({ codex: { ...hit, tool_ok: false }, claude_code: { ...hit, tool_ok: true, status: 'miss', read_tokens: 0 }, claude_vscode: hit }, true)
+    expect(view.get('[data-cache="codex"]').attributes('data-status')).toBe('error')
+    expect(view.get('[data-cache="codex"]').text()).toContain('toolFailed')
+    expect(view.get('[data-cache="claude_code"]').text()).toContain('toolOK')
+    expect(view.get('[data-cache="claude_code"]').attributes('data-status')).toBe('miss')
+    expect(view.get('[data-cache="claude_vscode"]').text()).not.toContain('toolOK')
+  })
   it('requires independent hits from both Claude clients', () => {
     const checks = { codex: hit, claude_code: hit }
     expect(render(checks).get('[data-cache="codex"]').attributes('data-status')).toBe('hit')

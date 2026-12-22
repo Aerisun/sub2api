@@ -27,21 +27,17 @@ func (r *channelMonitorRepository) ClaimCacheCheck(ctx context.Context, id int64
 	return n == 1, err
 }
 
-func (r *channelMonitorRepository) SaveCacheCheck(ctx context.Context, id int64, client string, c service.MonitorCacheCheck, interval time.Duration) error {
+func (r *channelMonitorRepository) SaveCacheCheck(ctx context.Context, id int64, client string, c service.MonitorCacheCheck, next time.Time) error {
 	_, err := r.db.ExecContext(ctx, `
  UPDATE channel_monitor_cache_checks SET status=$4, read_tokens=$5, reason=$6, checked_at=now(),
- next_check_at=now()+CASE
-   WHEN $4<>'hit' AND (checked_at IS NULL OR checked_at < now()-interval '1 hour')
-     THEN interval '5 minutes'
-   ELSE $7*interval '1 second'
- END
- WHERE monitor_id=$1 AND client=$2 AND route=$3`, id, client, c.Route, c.Status, c.ReadTokens, c.Reason, interval.Seconds())
+ next_check_at=$7, tool_ok=$8
+ WHERE monitor_id=$1 AND client=$2 AND route=$3`, id, client, c.Route, c.Status, c.ReadTokens, c.Reason, next, c.ToolOK)
 	return err
 }
 
 func (r *channelMonitorRepository) ListCacheChecks(ctx context.Context, ids []int64, since time.Time) (map[int64]map[string]service.MonitorCacheCheck, error) {
 	rows, err := r.db.QueryContext(ctx, `
- SELECT monitor_id,client,route,status,read_tokens,reason,checked_at FROM channel_monitor_cache_checks
+ SELECT monitor_id,client,route,status,read_tokens,reason,checked_at,tool_ok FROM channel_monitor_cache_checks
  WHERE monitor_id=ANY($1) AND checked_at >= $2`, pq.Array(ids), since)
 	if err != nil {
 		return nil, err
@@ -52,7 +48,7 @@ func (r *channelMonitorRepository) ListCacheChecks(ctx context.Context, ids []in
 		var id int64
 		var client string
 		var c service.MonitorCacheCheck
-		if err := rows.Scan(&id, &client, &c.Route, &c.Status, &c.ReadTokens, &c.Reason, &c.CheckedAt); err != nil {
+		if err := rows.Scan(&id, &client, &c.Route, &c.Status, &c.ReadTokens, &c.Reason, &c.CheckedAt, &c.ToolOK); err != nil {
 			return nil, err
 		}
 		if out[id] == nil {

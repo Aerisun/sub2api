@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	monitorCacheInterval = 6 * time.Hour
+	monitorCacheInterval = 4 * time.Hour
 	cacheClientCodex     = "codex"
 	cacheClientCLI       = "claude_code"
 	cacheClientVSCode    = "claude_vscode"
@@ -21,6 +21,7 @@ const (
 type MonitorCacheCheck struct {
 	Route      string    `json:"-"`
 	Status     string    `json:"status"`
+	ToolOK     *bool     `json:"tool_ok,omitempty"`
 	ReadTokens int       `json:"read_tokens"`
 	CheckedAt  time.Time `json:"checked_at"`
 	Reason     string    `json:"reason,omitempty"`
@@ -28,7 +29,7 @@ type MonitorCacheCheck struct {
 
 type MonitorCacheRepository interface {
 	ClaimCacheCheck(context.Context, int64, string, string) (bool, error)
-	SaveCacheCheck(context.Context, int64, string, MonitorCacheCheck, time.Duration) error
+	SaveCacheCheck(context.Context, int64, string, MonitorCacheCheck, time.Time) error
 	ListCacheChecks(context.Context, []int64, time.Time) (map[int64]map[string]MonitorCacheCheck, error)
 }
 
@@ -65,7 +66,24 @@ func cacheProbeClients(m *ChannelMonitor, site string) []string {
 	return []string{cacheClientCodex, cacheClientCLI, cacheClientVSCode}
 }
 
-// Cache probes use an independent cadence and never add availability samples.
+// Tool and cache observations share one conversation per client, separate
+// from the latency sample. Anchor the next check to the regular round so
+// staggering clients does not gradually move their checks into another round.
+func cacheProbeSchedule(m *ChannelMonitor, now time.Time) (time.Time, bool) {
+	if m.LastCheckedAt != nil && now.Sub(*m.LastCheckedAt) < time.Minute {
+		return time.Time{}, false
+	}
+	if time.Duration(m.IntervalSeconds)*time.Second == monitorCacheInterval {
+		if m.LastCheckedAt == nil {
+			return time.Time{}, false
+		}
+		next := m.LastCheckedAt.Add(monitorCacheInterval)
+		// Wait for the new regular sample if a round is already overdue.
+		return next, now.Before(next)
+	}
+	return now.Add(monitorCacheInterval), true
+}
+
 // The database lease prevents restarts and multiple replicas multiplying cost.
 func (s *ChannelMonitorService) runCacheChecks(ctx context.Context, settings *SettingService) {
 	repo, ok := s.repo.(MonitorCacheRepository)
@@ -100,7 +118,8 @@ func (s *ChannelMonitorService) checkDueCaches(ctx context.Context, repo Monitor
 	defer workers.Wait()
 	for _, m := range monitors {
 		clients := cacheProbeClients(m, site)
-		if len(clients) == 0 || (m.LastCheckedAt != nil && time.Since(*m.LastCheckedAt) < time.Minute) {
+		next, due := cacheProbeSchedule(m, time.Now())
+		if len(clients) == 0 || !due {
 			continue
 		}
 		select {
@@ -135,7 +154,7 @@ func (s *ChannelMonitorService) checkDueCaches(ctx context.Context, repo Monitor
 					check = probeMonitorCache(ctx, current, client)
 				}
 				check.Route = route
-				if err := repo.SaveCacheCheck(ctx, m.ID, client, check, monitorCacheInterval); err != nil {
+				if err := repo.SaveCacheCheck(ctx, m.ID, client, check, next); err != nil {
 					slog.Warn("channel_monitor: save cache check", "monitor_id", m.ID, "error", err)
 				}
 				return

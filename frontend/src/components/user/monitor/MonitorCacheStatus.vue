@@ -47,6 +47,7 @@ const colors = {
 
 function state(client: CacheClient, check?: MonitorCacheCheck): CheckState {
   if (!check) return 'pending'
+  if (check.tool_ok === false) return 'error'
   if (check.status === 'hit' && client !== 'retrieval' && !(check.read_tokens > 0)) return 'miss'
   return check.status
 }
@@ -56,6 +57,7 @@ function describe(client: CacheClient) {
   const status = state(client, check)
   const parts = [t('monitorCommon.cache.' + status)]
   if (check) {
+    if (typeof check.tool_ok === 'boolean') parts.push(t('monitorCommon.cache.' + (check.tool_ok ? 'toolOK' : 'toolFailed')))
     if (check.read_tokens > 0) {
       parts.push(t('monitorCommon.cache.read', { count: check.read_tokens.toLocaleString(locale.value) }))
     }

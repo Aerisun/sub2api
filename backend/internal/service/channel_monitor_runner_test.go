@@ -99,22 +99,22 @@ func TestSchedule_AddsTaskAndFiresOnce(t *testing.T) {
 	r.Stop()
 }
 
-func TestScheduleThreeHourMonitorUsesLastCheckOrCreation(t *testing.T) {
+func TestScheduleFourHourMonitorUsesLastCheckOrCreation(t *testing.T) {
 	now := time.Now()
 	lastChecked := now.Add(-time.Hour)
 	r := newRunnerForTest(&stubMonitorSvc{})
 	r.Start()
 	t.Cleanup(r.Stop)
 
-	first := &ChannelMonitor{ID: 1, Enabled: true, IntervalSeconds: 10800, CreatedAt: now}
+	first := &ChannelMonitor{ID: 1, Enabled: true, IntervalSeconds: 14400, CreatedAt: now}
 	r.Schedule(first)
-	if got, want := runnerTaskPtr(r, 1).firstRun, now.Add(3*time.Hour); !got.Equal(want) {
+	if got, want := runnerTaskPtr(r, 1).firstRun, now.Add(4*time.Hour); !got.Equal(want) {
 		t.Fatalf("first probe = %v, want %v", got, want)
 	}
 
-	restored := &ChannelMonitor{ID: 2, Enabled: true, IntervalSeconds: 10800, CreatedAt: now.Add(-24 * time.Hour), LastCheckedAt: &lastChecked}
+	restored := &ChannelMonitor{ID: 2, Enabled: true, IntervalSeconds: 14400, CreatedAt: now.Add(-24 * time.Hour), LastCheckedAt: &lastChecked}
 	r.Schedule(restored)
-	if got, want := runnerTaskPtr(r, 2).firstRun, lastChecked.Add(3*time.Hour); !got.Equal(want) {
+	if got, want := runnerTaskPtr(r, 2).firstRun, lastChecked.Add(4*time.Hour); !got.Equal(want) {
 		t.Fatalf("restored probe = %v, want %v", got, want)
 	}
 }

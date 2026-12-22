@@ -75,7 +75,8 @@ class ModelReleaseTests(unittest.TestCase):
             self.assertEqual(group['model_allowlist']['model_details'][model]['kind'], 'embedding')
         probe, = after['new_monitors']
         self.assertEqual(probe['body_override'], {'dimensions': 256})
-        self.assertEqual(probe['interval_seconds'], 3600)
+        self.assertEqual(probe['interval_seconds'], 14400)
+        self.assertEqual(probe['jitter_seconds'], 0)
         self.assertIn('FROM channel_monitors WHERE id=67', '\n'.join(model_release.migration(original, after, routes, memberships)))
 
     def test_rename_transfers_prices_scoped_keys_and_existing_probe(self):
