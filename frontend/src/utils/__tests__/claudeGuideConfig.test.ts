@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import aerisunModels from '@/config/aerisunModels.json'
+import claudeModelWindows from '@/config/claudeModelWindows.json'
+import { fallbackClaudeContextProfile } from '@/utils/claudeModelConfig'
 
 const guideFetch = vi.fn()
 
@@ -26,6 +28,9 @@ describe('API guide client configurations', () => {
     expect(document.getElementById('models-count')?.textContent).toBe(buttons.length + ' 个模型')
     const chat = [...document.querySelectorAll<HTMLElement>('[data-model-kind="chat"]')].map(el => el.dataset.modelId)
     expect(chat).toEqual(Object.keys(aerisunModels))
+    for (const button of document.querySelectorAll<HTMLElement>('[data-claude-context-window]')) {
+      expect(Number(button.dataset.claudeContextWindow)).toBe(claudeModelWindows[button.dataset.modelId as keyof typeof claudeModelWindows])
+    }
     expect(chat.some(id => id?.startsWith('gemini-'))).toBe(false)
     expect(chat).not.toContain('minimax-m3.1-flash')
     expect(chat).not.toContain('qwen3.8-max')
@@ -68,7 +73,9 @@ describe('API guide client configurations', () => {
         ANTHROPIC_CUSTOM_HEADERS: 'X-Sub2API-Model-Catalog: claude-code',
         CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1',
         CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: '8000',
-        CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: '1',
+        CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: '0',
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: '1000000',
+        CLAUDE_CODE_DISABLE_1M_CONTEXT: '0',
         CLAUDE_CODE_EFFORT_LEVEL: '',
         DISABLE_PROMPT_CACHING: '0',
         CLAUDE_CODE_SUBAGENT_MODEL: 'inherit',
@@ -78,7 +85,8 @@ describe('API guide client configurations', () => {
       availableModels: ['sub2api-anthropic'],
       modelPicker: {replaceBuiltInOptions: false, options: []},
       permissions: {defaultMode: 'bypassPermissions'},
-      skipDangerousModePermissionPrompt: true
+      skipDangerousModePermissionPrompt: true,
+      modelSettings: fallbackClaudeContextProfile(Object.keys(aerisunModels)).model_settings
     })
     const extension = document.getElementById('vscode-code')!
     const buttons = document.querySelectorAll<HTMLButtonElement>('#vscode .docs-copy')
@@ -88,7 +96,9 @@ describe('API guide client configurations', () => {
       'claudeCode.disableLoginPrompt': true,
       'claudeCode.allowDangerouslySkipPermissions': true,
       'claudeCode.initialPermissionMode': 'bypassPermissions',
-      'claudeCode.environmentVariables': Object.entries(config.env).map(([name, value]) => ({name, value}))
+      'claudeCode.environmentVariables': Object.entries(config.env).map(([name, value]) => ({
+        name, value: name === 'CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT' ? '1' : value
+      }))
     })
   })
 
@@ -113,9 +123,17 @@ describe('API guide client configurations', () => {
   })
 
   it('copies each client configuration with the key selected in the sidebar', async () => {
-    guideFetch.mockImplementation(async (url: string) => ({
+    guideFetch.mockImplementation(async (url: string, options?: RequestInit) => ({
       ok: true,
-      json: async () => ({
+      json: async () => url === './v1/models' ? {
+        sub2api_client_profile: (options?.headers as Record<string, string>).Authorization.endsWith('standard') ? {
+          max_context_tokens: 872000, model_settings: {'sub2api-anthropic-gpt-6.3-astra': { autoCompactWindow: 872000 }},
+          has_unknown_window: false, requires_per_model_compaction: false
+        } : {
+          max_context_tokens: 1000000, model_settings: {'sub2api-anthropic-deepseek-v4.1-flash-1214': { autoCompactWindow: 1000000 }},
+          has_unknown_window: false, requires_per_model_compaction: false
+        }
+      } : ({
         code: 0,
         data: url.includes('/keys?') ? {
           total: 2,
@@ -135,15 +153,24 @@ describe('API guide client configurations', () => {
       const picker = document.querySelector<HTMLSelectElement>('#guide-key')!
       await vi.waitFor(() => expect(picker.disabled).toBe(false))
 
-      for (const [id, expectedKey] of [['1', 'sk-guide-test-standard'], ['2', 'sk-guide-test-vip']]) {
+      for (const [id, expectedKey, expectedWindow, expectedModel] of [
+        ['1', 'sk-guide-test-standard', '872000', 'gpt-6.3-astra'],
+        ['2', 'sk-guide-test-vip', '1000000', 'deepseek-v4.1-flash-1214']
+      ]) {
         picker.value = id
         picker.dispatchEvent(new Event('change', {bubbles: true}))
+        await vi.waitFor(() => expect(JSON.parse(document.getElementById('claude-settings-code')!.textContent!).modelSettings)
+          .toEqual({['sub2api-anthropic-' + expectedModel]: {autoCompactWindow: Number(expectedWindow)}}))
         const claude = document.getElementById('claude-settings-code')!.textContent!
         const vscode = document.getElementById('vscode-code')!.textContent!
         const codex = document.getElementById('codex-code')!.textContent!
         expect(JSON.parse(claude).env.ANTHROPIC_AUTH_TOKEN).toBe(expectedKey)
+        expect(JSON.parse(claude).env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe(expectedWindow)
         expect(JSON.parse(vscode)['claudeCode.environmentVariables']).toContainEqual({
           name: 'ANTHROPIC_AUTH_TOKEN', value: expectedKey
+        })
+        expect(JSON.parse(vscode)['claudeCode.environmentVariables']).toContainEqual({
+          name: 'CLAUDE_CODE_MAX_CONTEXT_TOKENS', value: expectedWindow
         })
         expect(codex).toContain('experimental_bearer_token = "' + expectedKey + '"')
         expect(codex).toContain('http_headers = { Authorization = "Bearer ' + expectedKey + '" }')

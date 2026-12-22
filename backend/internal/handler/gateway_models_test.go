@@ -126,12 +126,73 @@ func TestGatewayModels_ClaudeCodeDiscoveryUsesEffectiveKeyModels(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 	var response struct {
-		Data []claude.Model `json:"data"`
+		Data    []service.ClaudeCodeCatalogModel `json:"data"`
+		Profile service.ClaudeCodeClientProfile  `json:"sub2api_client_profile"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
 	require.Len(t, response.Data, 1)
 	require.Equal(t, "sub2api-anthropic-gpt-6.3-astra", response.Data[0].ID)
 	require.Equal(t, "GPT-6.3 Astra", response.Data[0].DisplayName)
+	require.EqualValues(t, 872000, response.Data[0].ContextWindow)
+	require.EqualValues(t, 872000, response.Profile.MaxContextTokens)
+	require.EqualValues(t, 872000, response.Profile.ModelSettings[response.Data[0].ID].AutoCompactWindow)
+	require.False(t, response.Profile.RequiresPerModelCompaction)
+}
+
+func TestGatewayModels_ClaudeCodeLongContextDiscoveryAndRetrieval(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const groupID int64 = 24
+	h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{
+		byGroup: map[int64][]service.Account{
+			groupID: {{ID: 1, Platform: service.PlatformOpenAI, Credentials: map[string]any{
+				"model_mapping": map[string]any{"deepseek-v4.1-flash-1214": "deepseek-v4.1-flash-1214", "gpt-6.3-astra": "gpt-6.3-astra", "deepseek-v4.1-flash-1017": "deepseek-v4.1-flash-1017"},
+			}}},
+		},
+	})
+	key := &service.APIKey{
+		Group: &service.Group{ID: groupID, Platform: service.PlatformComposite, ModelAllowlist: service.GroupModelAllowlist{
+			Enabled: true, Models: []string{"gpt-6.3-astra", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1017"},
+		}},
+		AllowedModels: []string{"gpt-6.3-astra", "deepseek-v4.1-flash-1214"},
+	}
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(string(middleware2.ContextKeyAPIKey), key)
+		c.Next()
+	}, middleware2.GroupModelAllowlist())
+	router.GET("/v1/models", h.Models)
+	router.GET("/v1/models/:model", h.Models)
+	get := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set(service.ClaudeCodeModelCatalogHeader, service.ClaudeCodeModelCatalogValue)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := get("/v1/models")
+	require.Equal(t, http.StatusOK, rec.Code)
+	var response struct {
+		Data    []service.ClaudeCodeCatalogModel `json:"data"`
+		Profile service.ClaudeCodeClientProfile  `json:"sub2api_client_profile"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+	require.Len(t, response.Data, 2)
+	require.EqualValues(t, 1000000, response.Profile.MaxContextTokens)
+	require.True(t, response.Profile.RequiresPerModelCompaction)
+	require.False(t, response.Profile.HasUnknownWindow)
+	const alias = "sub2api-anthropic-deepseek-v4.1-flash-1214"
+	require.EqualValues(t, 1000000, response.Profile.ModelSettings[alias].AutoCompactWindow)
+	for _, id := range []string{alias, alias + "[1m]"} {
+		rec := get("/v1/models/" + id)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var model service.ClaudeCodeCatalogModel
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &model))
+		require.Equal(t, id, model.ID)
+		require.Equal(t, "deepseek-v4.1-flash-1214", model.PublicModel)
+		require.EqualValues(t, 1000000, model.ContextWindow)
+	}
+	require.Contains(t, rec.Body.String(), alias+"[1m]")
+	require.Equal(t, http.StatusNotFound, get("/v1/models/sub2api-anthropic-deepseek-v4.1-flash-1017[1m]").Code)
 }
 
 func TestDefaultModelIDsForCompositeIncludesAntigravityDefaults(t *testing.T) {

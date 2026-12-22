@@ -12,6 +12,9 @@
     let publicModelDetails = {};
     let catalogRequest;
     let selectedKeyId = '';
+    let claudeProfile = null;
+    let claudeProfileKey;
+    let claudeProfileRequest;
     let keyState = 'loading';
     let loadedToken = null;
     let keyRequest = null;
@@ -30,6 +33,68 @@
       return key.status === 'active' && (!key.expires_at || Date.parse(key.expires_at) > Date.now())
         && (!key.quota || key.quota_used < key.quota) && typeof key.key === 'string'
         && /^[\x21-\x7e]+$/.test(key.key) && key.key !== placeholderKey;
+    }
+
+    function fallbackClaudeProfile() {
+      const models = [...document.querySelectorAll('[data-model-kind="chat"]')].filter(button => button.dataset.excluded !== 'true');
+      const windows = models.map(button => Number(button.dataset.claudeContextWindow) || 0);
+      const maximum = Math.max(0, ...windows);
+      const modelSettings = {};
+      for (const [index, button] of models.entries()) {
+        if (windows[index] >= 100000 && !/^claude-/i.test(button.dataset.modelId)) {
+          modelSettings['sub2api-anthropic-' + button.dataset.modelId] = { autoCompactWindow: windows[index] };
+        }
+      }
+      return {max_context_tokens: maximum, model_settings: modelSettings,
+        has_unknown_window: windows.includes(0), requires_per_model_compaction: windows.some(window => window !== maximum)};
+    }
+
+    function applyClaudeProfile(config, extension) {
+      const profile = claudeProfile || fallbackClaudeProfile();
+      const environment = extension
+        ? Object.fromEntries(config['claudeCode.environmentVariables'].map(entry => [entry.name, entry.value])) : config.env;
+      environment.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(profile.max_context_tokens || '');
+      environment.CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT =
+        profile.has_unknown_window || !profile.max_context_tokens || (extension && profile.requires_per_model_compaction) ? '1' : '0';
+      environment.CLAUDE_CODE_DISABLE_1M_CONTEXT = '0';
+      if (extension) {
+        config['claudeCode.environmentVariables'] = Object.entries(environment).map(([name, value]) => ({name, value}));
+      } else {
+        config.modelSettings = profile.model_settings;
+      }
+      return JSON.stringify(config, null, 2);
+    }
+
+    async function refreshClaudeProfile() {
+      const key = keys.find(item => String(item.id) === selectedKeyId && usableKey(item))?.key;
+      if (key === claudeProfileKey) return;
+      claudeProfileKey = key;
+      claudeProfile = null;
+      claudeProfileRequest?.abort();
+      if (!key) return;
+      const controller = new AbortController();
+      claudeProfileRequest = controller;
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      try {
+        const response = await fetch('./v1/models', {
+          headers: { Authorization: 'Bearer ' + key, 'X-Sub2API-Model-Catalog': 'claude-code' },
+          signal: controller.signal, redirect: 'error', cache: 'no-store'
+        });
+        if (!response.ok) return;
+        const profile = (await response.json()).sub2api_client_profile;
+        if (controller.signal.aborted || key !== claudeProfileKey || !profile?.model_settings ||
+            typeof profile.has_unknown_window !== 'boolean' || typeof profile.requires_per_model_compaction !== 'boolean' ||
+            (profile.max_context_tokens !== undefined && (!Number.isSafeInteger(profile.max_context_tokens) || profile.max_context_tokens <= 0))) return;
+        const modelSettings = Object.fromEntries(Object.entries(profile.model_settings).filter(([alias, settings]) =>
+          alias.startsWith('sub2api-anthropic-') && Number.isSafeInteger(settings?.autoCompactWindow) && settings.autoCompactWindow >= 100000));
+        claudeProfile = {...profile, model_settings: modelSettings};
+        renderAll();
+      } catch {
+        // Configuration remains available from the bundled model catalog.
+      } finally {
+        clearTimeout(timeout);
+        if (claudeProfileRequest === controller) claudeProfileRequest = null;
+      }
     }
 
     const toolPrompts = new Map([['image_generation','画一只坐在窗边的橘猫'],['image_recognition','描述图片并读出文字']]);
@@ -165,6 +230,8 @@
             .replace(/image_path = Path\("[^"]*"\)/, () => 'image_path = Path(' + jsonString(imagePath) + ')');
           result = result.replace(/"(content|text)": "[^"\n]*"/g, (_, name) => jsonString(name) + ': ' + jsonString(content));
           result = result.replace('api_key=os.environ["SUB2API_API_KEY"]', () => 'api_key=' + jsonString(key));
+        } else if (section.id === 'claude' || section.id === 'vscode') {
+          result = applyClaudeProfile(JSON.parse(result), section.id === 'vscode');
         }
         if (effort && section.id === 'direct' && windows) {
           result = result.replace(/(model = '[^']*')/, '$1\n  reasoning_effort = ' + quote(effort));
@@ -200,11 +267,12 @@
       select.disabled = keyState !== 'ready' || !usable.length;
       refresh.disabled = keyState === 'loading';
       updateCatalog();
+      refreshClaudeProfile();
       renderAll();
     }
 
     // The bundled catalog, examples and search work immediately, even offline.
-    // Fetch only group permissions or public metadata, never send a key to query models.
+    // User permissions and public metadata are refreshed independently of the selected key's discovery profile.
     async function loadCatalog(token, version) {
       catalogRequest?.abort();
       const controller = new AbortController();
