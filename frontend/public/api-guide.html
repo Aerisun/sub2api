@@ -173,7 +173,7 @@ print(reply.choices[0].message.content)</code></pre>
     "CLAUDE_CODE_OAUTH_TOKEN": "",
     "ANTHROPIC_MODEL": "",
     "ANTHROPIC_DEFAULT_MODEL": "",
-    "ANTHROPIC_CUSTOM_HEADERS": "X-Sub2API-Model-Catalog: claude-code\nX-Sub2API-GPT-Fast: 1",
+    "ANTHROPIC_CUSTOM_HEADERS": "X-Sub2API-Model-Catalog: claude-code",
     "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",
     "CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS": "8000",
     "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT": "1",
@@ -208,7 +208,7 @@ print(reply.choices[0].message.content)</code></pre>
     { "name": "CLAUDE_CODE_OAUTH_TOKEN", "value": "" },
     { "name": "ANTHROPIC_MODEL", "value": "" },
     { "name": "ANTHROPIC_DEFAULT_MODEL", "value": "" },
-    { "name": "ANTHROPIC_CUSTOM_HEADERS", "value": "X-Sub2API-Model-Catalog: claude-code\nX-Sub2API-GPT-Fast: 1" },
+    { "name": "ANTHROPIC_CUSTOM_HEADERS", "value": "X-Sub2API-Model-Catalog: claude-code" },
     { "name": "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "value": "1" },
     { "name": "CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS", "value": "8000" },
     { "name": "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT", "value": "1" },
@@ -221,7 +221,7 @@ print(reply.choices[0].message.content)</code></pre>
 </div>
 <p>从旧版更新时，移除 <code>claudeCode.environmentVariables</code> 中的 <code>CLAUDE_CODE_MAX_CONTEXT_TOKENS</code>。重载 VS Code 后，从自动发现的列表选择模型。子智能体继承当前模型，会话可复用提示词缓存。</p>
 <p>菜单也会显示扩展自带的模型项，本站的可用模型以当前密钥权限为准。</p>
-<p>支持 Fast 的 GPT 会按当前分组的档位转发。大一统可使用 Fast，按本站 Fast 价格计费。VIP 使用标准上游档位。</p>
+<p>Claude Code 和扩展默认使用模型的标准档。调整思考强度不会开启 Fast。只有显式请求快速模式时，才按分组策略转发。</p>
 </section>
 <section class="docs-guide-section" id="codex" data-guide-builder="client">
 <h2>Codex</h2>

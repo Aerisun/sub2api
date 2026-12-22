@@ -65,7 +65,7 @@ describe('API guide client configurations', () => {
         CLAUDE_CODE_OAUTH_TOKEN: '',
         ANTHROPIC_MODEL: '',
         ANTHROPIC_DEFAULT_MODEL: '',
-        ANTHROPIC_CUSTOM_HEADERS: 'X-Sub2API-Model-Catalog: claude-code\nX-Sub2API-GPT-Fast: 1',
+        ANTHROPIC_CUSTOM_HEADERS: 'X-Sub2API-Model-Catalog: claude-code',
         CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1',
         CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: '8000',
         CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: '1',
